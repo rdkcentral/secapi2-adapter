@@ -78,3 +78,56 @@ cmake --install cmake-build
 This copies the include files, the library, libsec_api.(so/dll/dylib) containing the adapter code (the
 extension .so/.dll/.dylib created depends on which platform you are building on), and the test application,
 sec_api_2_adapter_test, to their appropriate locations on the system.
+
+## Native Full Build (Coverity)
+
+`build_dependencies.sh` and `cov_build.sh` provide a self-contained native Linux build used by the
+`.github/workflows/native_full_build.yml` workflow (container `ghcr.io/rdkcentral/docker-rdk-ci:latest`) and by
+the RDKM-managed Coverity scans.
+
+### Dependency setup (run before Coverity capture)
+
+```
+bash ./build_dependencies.sh
+```
+
+- Installs `build-essential`, `cmake`, `git`, `libssl-dev`, and `libyajl-dev` with `apt-get` (via `sudo` when not
+  root).
+- Clones [tasecureapi](https://github.com/rdkcentral/tasecureapi) (`TASECUREAPI_REF`, default `main`) and builds
+  and installs SecApi 3 (`libsaclient`) with `-DENABLE_SVP=ON -DBUILD_TESTS=OFF` into `cmake-build-deps/install`.
+  SVP is required because the adapter calls the `sa_svp_*` API unconditionally.
+- Optional environment overrides: `DEPS_DIR`, `DEPS_PREFIX`, `TASECUREAPI_REPO`, `TASECUREAPI_REF`, `JOBS`.
+
+### Component build (the command Coverity captures)
+
+```
+bash ./cov_build.sh
+```
+
+The script deletes `cmake-build-cov/` on every run so all sources are recompiled, appends `-DENABLE_SVP=1` to any
+existing `CFLAGS`/`CXXFLAGS`, and builds `libsec_api` and `sec_api_2_adapter_test` in two configurations:
+
+| Build directory                  | Options                                                         | Purpose                                     |
+|----------------------------------|-----------------------------------------------------------------|---------------------------------------------|
+| `cmake-build-cov/default`        | none                                                            | Shipping configuration                      |
+| `cmake-build-cov/all-features`   | `ENABLE_SOC_KEY_TESTS=1`, all `ENABLE_SOC_PROVISION_*=ON`       | `#if`-guarded SoC provisioning and key tests |
+
+Both configurations are needed: `src/sec_adapter_soc_provisioning.c` only compiles provisioning code when the
+`ENABLE_SOC_PROVISION_*` options are on, and `test/openssl/src/test_creds_soc.cpp` has a separate branch for each
+`ENABLE_SOC_KEY_TESTS` setting.
+
+Outputs in `cmake-build-cov/reports/`:
+
+- `compile_commands.default.json`, `compile_commands.all-features.json`
+- `source_coverage.txt`: every Git-tracked `.c`/`.cpp` file and the configurations that compiled it. The build
+  fails if a tracked translation unit is not compiled.
+
+Intentionally not built:
+
+- `OPENSSL_VERSION_NUMBER < 0x10100000L` branches (OpenSSL 1.0.2 is not available in the CI container).
+- `SEC_TARGET_IOS`/`SEC_TARGET_TVOS` (Apple-only), `SEC_PLATFORM_OPENSSL` (references a header that is not in this
+  repository), and `ENABLE_FULL_LOGS` (only changes a test logging macro value).
+- tasecureapi sources, which are a prebuilt dependency and are not part of this component.
+
+A successful build and a complete `source_coverage.txt` show that sources compile; they do not by themselves
+confirm Coverity analysis results.
