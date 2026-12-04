@@ -1,0 +1,35 @@
+name: Build Component in Native Environment
+
+on:
+  push:
+    branches: [ develop, main ]
+  pull_request:
+    branches: [ develop, main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build-secapi2-adapter-on-pr:
+    name: Build sec_api_2_adapter in GitHub Actions
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/rdkcentral/docker-rdk-ci:latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Native build dependencies
+        run: bash ./build_dependencies.sh
+
+      - name: Native build
+        run: bash ./cov_build.sh
+
+      - name: Upload compilation databases and source coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-compile-commands
+          path: cmake-build-cov/reports/
+          if-no-files-found: warn
