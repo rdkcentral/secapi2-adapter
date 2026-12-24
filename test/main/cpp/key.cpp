@@ -253,6 +253,48 @@ Sec_Result testKeyProvision(SEC_OBJECTID id, TestKey key, TestKc kc, Sec_Storage
     return SEC_RESULT_SUCCESS;
 }
 
+Sec_Result testKeyProvisionPemRsaPublic(SEC_OBJECTID id, Sec_StorageLoc loc) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    RSA* rsa = TestCreds::asOpenSslRsa(TESTKEY_RSA2048_SGN_PUB);
+    if (rsa == nullptr) {
+        SEC_LOG_ERROR("TestCreds::asOpenSslRsa failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    BIO* bio = BIO_new(BIO_s_mem());
+    if (bio == nullptr || PEM_write_bio_RSA_PUBKEY(bio, rsa) != 1) {
+        SEC_LOG_ERROR("PEM_write_bio_RSA_PUBKEY failed");
+        BIO_free(bio);
+        RSA_free(rsa);
+        return SEC_RESULT_FAILURE;
+    }
+
+    RSA_free(rsa);
+    char* pem = nullptr;
+    long pem_len = BIO_get_mem_data(bio, &pem);
+    std::vector<SEC_BYTE> pem_data(pem, pem + pem_len);
+    BIO_free(bio);
+
+    Sec_KeyHandle* keyHandle = ctx.provisionKey(id, loc, pem_data.data(), pem_data.size(),
+            SEC_KEYCONTAINER_PEM_RSA_2048_PUBLIC, false);
+    if (keyHandle == nullptr) {
+        SEC_LOG_ERROR("ctx.provisionKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    if (SecKey_GetKeyType(keyHandle) != SEC_KEYTYPE_RSA_2048_PUBLIC) {
+        SEC_LOG_ERROR("Invalid key type");
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
 Sec_Result testKeyProvisionDouble(SEC_OBJECTID id, TestKey key, TestKc kc, Sec_StorageLoc loc, TestKey key2, TestKc kc2,
         Sec_StorageLoc loc2) {
     TestCtx ctx;
