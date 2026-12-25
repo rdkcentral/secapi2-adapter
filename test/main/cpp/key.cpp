@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <dirent.h>
 #include <memory>
+#include <pthread.h>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -337,6 +338,80 @@ Sec_Result testKeyNoSha(SEC_OBJECTID id, TestKey key, TestKc kc) {
     SecUtils_RmFile(file_name_verification);
     if (ctx.getKey(id) != nullptr) {
         SEC_LOG_ERROR("ctx.getKey was supposed to fail but didn't");
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+struct ProvisionThreadArgs {
+    Sec_ProcessorHandle* proc;
+    SEC_OBJECTID object_id;
+    ProvKey* prov;
+    Sec_Result result;
+};
+
+static void* provisionThread(void* arg) {
+    auto* args = static_cast<ProvisionThreadArgs*>(arg);
+    args->result = SecKey_Provision(args->proc, args->object_id, SEC_STORAGELOC_FILE, args->prov->kc,
+            args->prov->key.data(), args->prov->key.size());
+    return nullptr;
+}
+
+// Callers provision keys from threads with 64 KB stacks, so SecKey_Provision must leave most of that to them. The
+// thread gets a larger, pattern-filled stack, so exceeding the limit is reported instead of crashing the tests.
+Sec_Result testKeyProvisionStackUsage(SEC_OBJECTID id) {
+    const size_t stack_size = 512 * 1024;
+    const size_t max_used = 32 * 1024;
+    const SEC_BYTE pattern = 0xa5;
+
+    TestCtx ctx;
+    if (ctx.init("/tmp/sec_api_test_global", "/tmp/sec_api_test_app") != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::shared_ptr<ProvKey> prov(TestCreds::getKey(TESTKEY_AES128, TESTKC_RAW, id));
+    if (!prov) {
+        SEC_LOG_ERROR("TestCreds::getKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    void* memory = nullptr;
+    if (posix_memalign(&memory, 64 * 1024, stack_size) != 0) {
+        SEC_LOG_ERROR("posix_memalign failed");
+        return SEC_RESULT_FAILURE;
+    }
+    std::shared_ptr<void> stack(memory, free);
+    memset(memory, pattern, stack_size);
+
+    ProvisionThreadArgs args = {ctx.proc(), id, prov.get(), SEC_RESULT_FAILURE};
+    pthread_attr_t attr;
+    pthread_t thread;
+    pthread_attr_init(&attr);
+    bool started = pthread_attr_setstack(&attr, memory, stack_size) == 0 &&
+                   pthread_create(&thread, &attr, provisionThread, &args) == 0;
+    pthread_attr_destroy(&attr);
+    if (!started) {
+        SEC_LOG_ERROR("Could not start the provisioning thread");
+        return SEC_RESULT_FAILURE;
+    }
+    pthread_join(thread, nullptr);
+
+    SecKey_Delete(ctx.proc(), id);
+    if (args.result != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecKey_Provision failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    // The stack grows down, so the untouched part is at the start of the buffer.
+    const auto* bytes = static_cast<const SEC_BYTE*>(memory);
+    size_t unused = 0;
+    while (unused < stack_size && bytes[unused] == pattern)
+        ++unused;
+
+    if (stack_size - unused > max_used) {
+        SEC_LOG_ERROR("SecKey_Provision used %zu bytes of stack, limit %zu", stack_size - unused, max_used);
         return SEC_RESULT_FAILURE;
     }
 

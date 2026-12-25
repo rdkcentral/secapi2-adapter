@@ -30,6 +30,7 @@
 #include "processor.h"
 #include "random.h"
 #include "sec_security.h"
+#include "sec_security_comcastids.h"
 #include "sign.h"
 #include "svp.h"
 #include "test_creds.h"
@@ -227,6 +228,8 @@ void runKeyTests(SuiteCtx* suite) { // NOLINT
             testKeyGetKeyInfo(SEC_OBJECTID_USER_BASE, TESTKEY_HMAC256, TESTKC_RAW, SEC_STORAGELOC_RAM_SOFT_WRAPPED))
 
     RUN_TEST(suite, testKeyNoSha(SEC_OBJECTID_USER_BASE, TESTKEY_AES128, TESTKC_RAW))
+    RUN_TEST(suite, testKeyProvisionStackUsage(SEC_OBJECTID_USER_BASE))
+    RUN_TEST(suite, testKeyProvisionStackUsage(SEC_OBJECTID_NETFLIX_KDE))
 #if ENABLE_SOC_PROVISION_WIDEVINE
     RUN_TEST(suite, testKeyProvisionSocKeepsExportedAndRaw())
     RUN_TEST(suite, testKeyProvisionSocRawWriteFailure())
