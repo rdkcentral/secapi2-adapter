@@ -2522,6 +2522,25 @@ static SEC_BOOL raw_key_is_retractable(const char* app_dir, SEC_OBJECTID object_
     return SEC_TRUE;
 }
 
+/*
+ * rename does nothing, and still succeeds, if both names are hard links to the same file. Wiping the temporary file
+ * would then zero the published raw key, so remove such a temporary name first, without wiping it.
+ */
+static Sec_Result unlink_raw_key_alias(const char* file_name_raw, const char* file_name_raw_tmp) {
+    struct stat raw;
+    struct stat tmp;
+    if (lstat(file_name_raw, &raw) != 0 || lstat(file_name_raw_tmp, &tmp) != 0 || raw.st_dev != tmp.st_dev ||
+            raw.st_ino != tmp.st_ino)
+        return SEC_RESULT_SUCCESS;
+
+    if (unlink(file_name_raw_tmp) != 0) {
+        SEC_LOG_ERROR("Unlink of %s failed, errno: %d", file_name_raw_tmp, errno);
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
 static Sec_Result delete_raw_key_files(const char* app_dir, SEC_OBJECTID object_id, SEC_SIZE* keys_found,
         SEC_SIZE* keys_deleted) {
     /*
@@ -2547,6 +2566,9 @@ static Sec_Result delete_raw_key_files(const char* app_dir, SEC_OBJECTID object_
         return SEC_RESULT_ITEM_NON_REMOVABLE;
     if (raw_found == SEC_TRUE) {
         ++*keys_found;
+        if (unlink_raw_key_alias(file_name_raw, file_name_raw_tmp) != SEC_RESULT_SUCCESS)
+            return SEC_RESULT_ITEM_NON_REMOVABLE;
+
         if (rename(file_name_raw, file_name_raw_tmp) != 0) {
             SEC_LOG_ERROR("Rename of %s failed, errno: %d", file_name_raw, errno);
             return SEC_RESULT_ITEM_NON_REMOVABLE;
@@ -2584,35 +2606,53 @@ static Sec_Result delete_raw_key_files(const char* app_dir, SEC_OBJECTID object_
             ++*keys_deleted;
     }
 
-    /* The rename above already moved the raw key away from its published name. */
-    if (raw_found == SEC_TRUE)
+    /* Report the raw key as deleted only if nothing is left at its published name. */
+    SEC_BOOL raw_left = SEC_TRUE;
+    if (raw_found == SEC_TRUE && raw_file_exists(object_id, file_name_raw, &raw_left) == SEC_RESULT_SUCCESS &&
+            raw_left == SEC_FALSE)
         ++*keys_deleted;
 
     return SEC_RESULT_SUCCESS;
+}
+
+/* SecUtils_FileExists misses files that cannot be opened for reading, so look for the directory entry of those. */
+static SEC_BOOL exported_file_exists(const char* path) {
+    struct stat st;
+    return SecUtils_FileExists(path) || (lstat(path, &st) == 0 && S_ISREG(st.st_mode)) ? SEC_TRUE : SEC_FALSE;
+}
+
+static void delete_exported_file(const char* path) {
+    /* Wiping needs read and write access. If this fails, SecUtils_RmFile still unlinks the file. */
+    struct stat st;
+    if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+            (st.st_mode & (S_IRUSR | S_IWUSR)) != (S_IRUSR | S_IWUSR) && chmod(path, S_IRUSR | S_IWUSR) != 0)
+        SEC_LOG_ERROR("Chmod of %s failed, errno: %d", path, errno);
+
+    SecUtils_RmFile(path);
 }
 
 static void delete_exported_key_files(const char* app_dir, SEC_OBJECTID object_id, SEC_SIZE* keys_found,
         SEC_SIZE* keys_deleted) {
     char file_name[SEC_MAX_FILE_PATH_LEN];
     snprintf(file_name, sizeof(file_name), "%s" SEC_KEY_FILENAME_PATTERN, app_dir, object_id);
-    if (SecUtils_FileExists(file_name)) {
-        SecUtils_RmFile(file_name);
+    if (exported_file_exists(file_name)) {
+        delete_exported_file(file_name);
         ++*keys_found;
 
         /* Keep the info and verification files of a key that could not be removed. */
-        if (SecUtils_FileExists(file_name))
+        if (exported_file_exists(file_name))
             return;
 
         ++*keys_deleted;
     }
 
     snprintf(file_name, sizeof(file_name), "%s" SEC_KEYINFO_FILENAME_PATTERN, app_dir, object_id);
-    if (SecUtils_FileExists(file_name))
-        SecUtils_RmFile(file_name);
+    if (exported_file_exists(file_name))
+        delete_exported_file(file_name);
 
     snprintf(file_name, sizeof(file_name), "%s" SEC_VERIFICATION_FILENAME_PATTERN, app_dir, object_id);
-    if (SecUtils_FileExists(file_name))
-        SecUtils_RmFile(file_name);
+    if (exported_file_exists(file_name))
+        delete_exported_file(file_name);
 }
 
 static Sec_Result process_key_container(Sec_ProcessorHandle* processorHandle, SEC_OBJECTID object_id,

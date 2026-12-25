@@ -414,6 +414,108 @@ Sec_Result testKeyProvisionSocRawFileMode() {
     return SecKey_Delete(ctx.proc(), id);
 }
 
+Sec_Result testWriteNewFileMode() {
+    const char* file_name = "/tmp/sec_api_test_new_file";
+    std::vector<SEC_BYTE> data(16, 0x5a);
+    unlink(file_name);
+
+    // The mode must be 0600 whatever the umask adds or removes.
+    for (mode_t mask : {static_cast<mode_t>(0), static_cast<mode_t>(0400), static_cast<mode_t>(0777)}) {
+        Sec_Result result;
+        {
+            UmaskGuard guard{umask(mask)};
+            result = SecUtils_WriteNewFile(file_name, data.data(), data.size());
+        }
+
+        struct stat st;
+        bool mode_ok = lstat(file_name, &st) == 0 && (st.st_mode & 07777) == 0600;
+        unlink(file_name);
+        if (result != SEC_RESULT_SUCCESS || !mode_ok) {
+            SEC_LOG_ERROR("SecUtils_WriteNewFile failed or set the wrong mode with umask %o",
+                    static_cast<unsigned>(mask));
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+Sec_Result testKeyDeleteRemovesUnreadableExportedKey(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init("/tmp/sec_api_test_global", "/tmp/sec_api_test_app") != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::shared_ptr<ProvKey> prov(TestCreds::getKey(TESTKEY_AES128, TESTKC_RAW, id));
+    if (!prov) {
+        SEC_LOG_ERROR("TestCreds::getKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    char key_file[SEC_MAX_FILE_PATH_LEN];
+    snprintf(key_file, sizeof(key_file), "%s" SEC_OBJECTID_PATTERN ".key", "/tmp/sec_api_test_app/", id);
+    if (SecKey_Provision(ctx.proc(), id, SEC_STORAGELOC_FILE, prov->kc, prov->key.data(), prov->key.size()) !=
+                    SEC_RESULT_SUCCESS ||
+            chmod(key_file, 0) != 0) {
+        SEC_LOG_ERROR("Could not set up the unreadable exported key");
+        SecKey_Delete(ctx.proc(), id);
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_Result result = SecKey_Delete(ctx.proc(), id);
+    struct stat st;
+    bool left = lstat(key_file, &st) == 0;
+    unlink(key_file);
+    if (result != SEC_RESULT_SUCCESS || left) {
+        SEC_LOG_ERROR("SecKey_Delete left or did not report the unreadable exported key, result %d", result);
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+Sec_Result testKeyDeleteSocHardLinkedTmp() {
+    TestCtx ctx;
+    if (ctx.init("/tmp/sec_api_test_global", "/tmp/sec_api_test_app") != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    const SEC_OBJECTID id = SEC_OBJECTID_NETFLIX_KDE;
+    std::shared_ptr<ProvKey> prov(TestCreds::getKey(TESTKEY_AES128, TESTKC_RAW, id));
+    if (!prov) {
+        SEC_LOG_ERROR("TestCreds::getKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    char raw_file[SEC_MAX_FILE_PATH_LEN];
+    snprintf(raw_file, sizeof(raw_file), "%s" SEC_OBJECTID_PATTERN "_raw.key", "/tmp/sec_api_test_app/", id);
+    char tmp_file[SEC_MAX_FILE_PATH_LEN];
+    snprintf(tmp_file, sizeof(tmp_file), "%s" SEC_OBJECTID_PATTERN "_raw.key.tmp", "/tmp/sec_api_test_app/", id);
+
+    // rename does nothing if both names are the same file, so the raw key must not be left behind, wiped or not.
+    if (SecKey_Provision(ctx.proc(), id, SEC_STORAGELOC_FILE, prov->kc, prov->key.data(), prov->key.size()) !=
+                    SEC_RESULT_SUCCESS ||
+            link(raw_file, tmp_file) != 0) {
+        SEC_LOG_ERROR("Could not set up the hard link, errno: %d", errno);
+        SecKey_Delete(ctx.proc(), id);
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_Result result = SecKey_Delete(ctx.proc(), id);
+    struct stat st;
+    bool left = lstat(raw_file, &st) == 0 || lstat(tmp_file, &st) == 0;
+    unlink(raw_file);
+    unlink(tmp_file);
+    if (result != SEC_RESULT_SUCCESS || left) {
+        SEC_LOG_ERROR("SecKey_Delete left or did not report the hard-linked raw key, result %d", result);
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
 Sec_Result testKeyProvisionStackUsage(SEC_OBJECTID id) {
     const size_t stack_size = 512 * 1024;
     const size_t max_used = 32 * 1024;

@@ -39,6 +39,12 @@ Sec_Result testKeyProvisionStackUsage(SEC_OBJECTID id);
 
 Sec_Result testKeyProvisionSocRawFileMode();
 
+Sec_Result testWriteNewFileMode();
+
+Sec_Result testKeyDeleteRemovesUnreadableExportedKey(SEC_OBJECTID id);
+
+Sec_Result testKeyDeleteSocHardLinkedTmp();
+
 #if ENABLE_SOC_PROVISION_WIDEVINE
 Sec_Result testKeyProvisionSocKeepsExportedAndRaw();
 

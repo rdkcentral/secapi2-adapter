@@ -139,10 +139,12 @@ static Sec_Result write_file(const char* path, void* data, SEC_SIZE data_len, bo
 
         //open file
         if (new_file) {
-            // O_EXCL also refuses a symlink at path, even a dangling one. The mode must not depend on the umask.
+            // O_EXCL also refuses a symlink at path, even a dangling one. The umask can remove bits from the mode given
+            // to open, so set it again.
             int new_fdesc = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR); // NOLINT
             if (new_fdesc >= 0) {
-                f = fdopen(new_fdesc, "wb");
+                if (fchmod(new_fdesc, S_IRUSR | S_IWUSR) == 0)
+                    f = fdopen(new_fdesc, "wb");
                 if (f == NULL)
                     close(new_fdesc);
             }

@@ -231,6 +231,10 @@ void runKeyTests(SuiteCtx* suite) { // NOLINT
     RUN_TEST(suite, testKeyProvisionStackUsage(SEC_OBJECTID_USER_BASE))
     RUN_TEST(suite, testKeyProvisionStackUsage(SEC_OBJECTID_NETFLIX_KDE))
     RUN_TEST(suite, testKeyProvisionSocRawFileMode())
+    RUN_TEST(suite, testWriteNewFileMode())
+    RUN_TEST(suite, testKeyDeleteRemovesUnreadableExportedKey(SEC_OBJECTID_USER_BASE))
+    RUN_TEST(suite, testKeyDeleteRemovesUnreadableExportedKey(SEC_OBJECTID_NETFLIX_KDE))
+    RUN_TEST(suite, testKeyDeleteSocHardLinkedTmp())
 #if ENABLE_SOC_PROVISION_WIDEVINE
     RUN_TEST(suite, testKeyProvisionSocKeepsExportedAndRaw())
     RUN_TEST(suite, testKeyProvisionSocRawWriteFailure())
