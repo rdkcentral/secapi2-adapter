@@ -116,6 +116,25 @@ SEC_BOOL SecSocProv_RawKeyPath(const char* app_dir, SEC_OBJECTID object_id, SEC_
         size_t path_len);
 
 /**
+ * @brief Checks for a raw key file by its directory entry, so an unreadable file or a dangling symlink is found too.
+ *
+ * @param path path of the raw key file or its temporary file.
+ * @param exists set to SEC_TRUE if a file or symlink exists at the path. A directory is not a key copy.
+ *
+ * @return SEC_RESULT_FAILURE if it cannot be determined whether the file exists.
+ */
+Sec_Result SecSocProv_RawFileExists(const char* path, SEC_BOOL* exists);
+
+/**
+ * @brief Removes a raw key file. A regular file is wiped first; a symlink is removed without touching its target.
+ *
+ * @param path path of the raw key file or its temporary file.
+ *
+ * @return SEC_RESULT_SUCCESS if nothing is left at the path.
+ */
+Sec_Result SecSocProv_RmRawFile(const char* path);
+
+/**
  * @brief Stores raw data in a specified location for a given object ID.
  *
  * @param processorHandle Handle to the security processor.

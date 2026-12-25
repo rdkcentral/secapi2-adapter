@@ -73,6 +73,17 @@ Sec_Result SecUtils_ReadFile(const char* path, void* data, SEC_SIZE data_len, SE
 Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len);
 
 /**
+ * @brief Write the input data into a new file. Fails if anything, including a symlink, already exists at the path.
+ *
+ * @param path output file path
+ * @param data data to write
+ * @param data_len length of input data
+ *
+ * @return status of the operation
+ */
+Sec_Result SecUtils_WriteNewFile(const char* path, void* data, SEC_SIZE data_len);
+
+/**
  * @brief create a specified directory.
  * @param path directory path
  */

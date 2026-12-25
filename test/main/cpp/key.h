@@ -47,6 +47,10 @@ Sec_Result testKeyRawKeyPathTooLong();
 Sec_Result testKeyDeleteKeepsRawKeyWhenRetractionFails();
 
 Sec_Result testKeyDeleteRestoresRawKeyWhenSyncFails();
+
+Sec_Result testKeyDeleteRemovesUnreadableRawKey();
+
+Sec_Result testKeyProvisionSocReplacesTmpSymlink();
 #endif
 
 Sec_Result testKeyExtractPublicKey(SEC_OBJECTID id, TestKey key, TestKc kc, Sec_StorageLoc loc);

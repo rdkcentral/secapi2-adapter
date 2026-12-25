@@ -2488,14 +2488,33 @@ static SEC_BOOL raw_key_paths_fit(const char* app_dir, SEC_OBJECTID object_id) {
     return SecSocProv_RawKeyPath(app_dir, object_id, SEC_TRUE, path, sizeof(path));
 }
 
-/* Returns SEC_FALSE only if a raw key exists whose temporary path does not fit. */
+/*
+ * Only SoC vendor-specific keys have raw files, so failing to look for one is an error only for those. Other keys, such
+ * as the RAM keys created during initialization, must keep working without access to app_dir.
+ */
+static Sec_Result raw_file_exists(SEC_OBJECTID object_id, const char* path, SEC_BOOL* exists) {
+    Sec_Result result = SecSocProv_RawFileExists(path, exists);
+    return SecSocProv_SocVendorSpecific(object_id) == SEC_RESULT_SUCCESS ? result : SEC_RESULT_SUCCESS;
+}
+
+/*
+ * Returns SEC_FALSE if a raw key exists whose temporary path does not fit, or if it cannot be determined whether raw
+ * files exist.
+ */
 static SEC_BOOL raw_key_is_retractable(const char* app_dir, SEC_OBJECTID object_id) {
     char path[SEC_MAX_FILE_PATH_LEN];
-    if (SecSocProv_RawKeyPath(app_dir, object_id, SEC_TRUE, path, sizeof(path)) == SEC_TRUE)
+    SEC_BOOL exists = SEC_FALSE;
+    SEC_BOOL tmp_fits = SecSocProv_RawKeyPath(app_dir, object_id, SEC_TRUE, path, sizeof(path));
+    if (tmp_fits == SEC_TRUE && raw_file_exists(object_id, path, &exists) != SEC_RESULT_SUCCESS)
+        return SEC_FALSE;
+
+    if (SecSocProv_RawKeyPath(app_dir, object_id, SEC_FALSE, path, sizeof(path)) != SEC_TRUE)
         return SEC_TRUE;
 
-    if (SecSocProv_RawKeyPath(app_dir, object_id, SEC_FALSE, path, sizeof(path)) == SEC_TRUE &&
-            SecUtils_FileExists(path)) {
+    if (raw_file_exists(object_id, path, &exists) != SEC_RESULT_SUCCESS)
+        return SEC_FALSE;
+
+    if (exists == SEC_TRUE && tmp_fits != SEC_TRUE) {
         SEC_LOG_ERROR("Cannot retract raw key %s: its temporary path does not fit", path);
         return SEC_FALSE;
     }
@@ -2523,7 +2542,9 @@ static Sec_Result delete_raw_key_files(const char* app_dir, SEC_OBJECTID object_
      * power loss, and its presence means both copies are good. If the retraction cannot be made durable, stop
      * and keep every copy.
      */
-    SEC_BOOL raw_found = SecUtils_FileExists(file_name_raw);
+    SEC_BOOL raw_found = SEC_FALSE;
+    if (raw_file_exists(object_id, file_name_raw, &raw_found) != SEC_RESULT_SUCCESS)
+        return SEC_RESULT_ITEM_NON_REMOVABLE;
     if (raw_found == SEC_TRUE) {
         ++*keys_found;
         if (rename(file_name_raw, file_name_raw_tmp) != 0) {
@@ -2533,7 +2554,10 @@ static Sec_Result delete_raw_key_files(const char* app_dir, SEC_OBJECTID object_
     }
 
     /* The renamed raw key, or a leftover from an interrupted store_raw_data. */
-    if (SecUtils_FileExists(file_name_raw_tmp)) {
+    SEC_BOOL tmp_found = SEC_FALSE;
+    if (raw_file_exists(object_id, file_name_raw_tmp, &tmp_found) != SEC_RESULT_SUCCESS)
+        return SEC_RESULT_ITEM_NON_REMOVABLE;
+    if (tmp_found == SEC_TRUE) {
         ++*keys_found;
 
         int dir_fd = open(app_dir, O_RDONLY | O_CLOEXEC); // NOLINT
@@ -2556,12 +2580,12 @@ static Sec_Result delete_raw_key_files(const char* app_dir, SEC_OBJECTID object_
             return SEC_RESULT_ITEM_NON_REMOVABLE;
         }
 
-        SecUtils_RmFile(file_name_raw_tmp);
-        if (!SecUtils_FileExists(file_name_raw_tmp))
+        if (SecSocProv_RmRawFile(file_name_raw_tmp) == SEC_RESULT_SUCCESS)
             ++*keys_deleted;
     }
 
-    if (raw_found == SEC_TRUE && !SecUtils_FileExists(file_name_raw))
+    /* The rename above already moved the raw key away from its published name. */
+    if (raw_found == SEC_TRUE)
         ++*keys_deleted;
 
     return SEC_RESULT_SUCCESS;

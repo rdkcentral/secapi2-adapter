@@ -122,7 +122,7 @@ static Sec_Result SecUtils_VerifyFile(const char* path, void* expected, SEC_SIZE
     return SEC_RESULT_SUCCESS;
 }
 
-Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len) {
+static Sec_Result write_file(const char* path, void* data, SEC_SIZE data_len, const char* mode) {
     Sec_Result sec_res = SEC_RESULT_FAILURE;
     FILE* f = NULL;
     int fdesc;
@@ -138,7 +138,7 @@ Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len) {
         }
 
         //open file
-        f = fopen(path, "wbe");
+        f = fopen(path, mode);
         if (f == NULL) {
             SEC_LOG_ERROR("Could not open file: %s, errno: %d", path, errno);
             break;
@@ -221,6 +221,15 @@ Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len) {
     SEC_FREE(path_cpy);
 
     return sec_res;
+}
+
+Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len) {
+    return write_file(path, data, data_len, "wbe");
+}
+
+Sec_Result SecUtils_WriteNewFile(const char* path, void* data, SEC_SIZE data_len) {
+    // "x" is O_EXCL, which also refuses a symlink at path, even a dangling one.
+    return write_file(path, data, data_len, "wbxe");
 }
 
 Sec_Result SecUtils_RmFile(const char* path) {

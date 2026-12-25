@@ -239,6 +239,8 @@ void runKeyTests(SuiteCtx* suite) { // NOLINT
 #endif
     RUN_TEST(suite, testKeyDeleteKeepsRawKeyWhenRetractionFails())
     RUN_TEST(suite, testKeyDeleteRestoresRawKeyWhenSyncFails())
+    RUN_TEST(suite, testKeyDeleteRemovesUnreadableRawKey())
+    RUN_TEST(suite, testKeyProvisionSocReplacesTmpSymlink())
 #endif
     RUN_TEST(suite, testKeyGenerate(SEC_OBJECTID_USER_BASE, SEC_KEYTYPE_AES_128, SEC_STORAGELOC_RAM, SEC_TRUE))
     RUN_TEST(suite, testKeyGenerate(SEC_OBJECTID_USER_BASE, SEC_KEYTYPE_HMAC_128, SEC_STORAGELOC_RAM, SEC_FALSE))

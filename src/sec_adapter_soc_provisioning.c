@@ -745,6 +745,45 @@ SEC_BOOL SecSocProv_RawKeyPath(const char* app_dir, SEC_OBJECTID object_id, SEC_
     return written >= 0 && (size_t) written < path_len ? SEC_TRUE : SEC_FALSE;
 }
 
+Sec_Result SecSocProv_RawFileExists(const char* path, SEC_BOOL* exists) {
+    struct stat st;
+
+    *exists = SEC_FALSE;
+    if (lstat(path, &st) == 0) {
+        *exists = S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ? SEC_TRUE : SEC_FALSE;
+        return SEC_RESULT_SUCCESS;
+    }
+
+    /* Nothing can have been stored under a name the file system does not accept. */
+    if (errno == ENOENT || errno == ENAMETOOLONG)
+        return SEC_RESULT_SUCCESS;
+
+    SEC_LOG_ERROR("Lstat of %s failed, errno: %d", path, errno);
+    return SEC_RESULT_FAILURE;
+}
+
+Sec_Result SecSocProv_RmRawFile(const char* path) {
+    struct stat st;
+
+    if (lstat(path, &st) != 0)
+        return errno == ENOENT ? SEC_RESULT_SUCCESS : SEC_RESULT_FAILURE;
+
+    if (S_ISREG(st.st_mode)) {
+        /* Wiping needs read and write access. If this fails, the file is still unlinked. */
+        if ((st.st_mode & (S_IRUSR | S_IWUSR)) != (S_IRUSR | S_IWUSR) && chmod(path, S_IRUSR | S_IWUSR) != 0)
+            SEC_LOG_ERROR("Chmod of %s failed, errno: %d", path, errno);
+
+        return SecUtils_RmFile(path);
+    }
+
+    if (unlink(path) != 0) {
+        SEC_LOG_ERROR("Unlink of %s failed, errno: %d", path, errno);
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
 Sec_Result store_raw_data(Sec_ProcessorHandle* processorHandle, Sec_StorageLoc location, SEC_OBJECTID object_id,
     SEC_BYTE* data, SEC_SIZE data_length) {
 
@@ -772,13 +811,20 @@ Sec_Result store_raw_data(Sec_ProcessorHandle* processorHandle, Sec_StorageLoc l
      * The presence of the raw key file means the key is fully provisioned, so it must never be seen partially
      * written, even after a crash or power loss. Write a temporary file, then atomically rename it.
      *
-     * The temporary file is not read back to verify it: a read right after the write is served from the page
-     * cache, so it would not show what reached storage, and it would only add another copy of the key in memory.
-     * Durability comes from SecUtils_WriteFile, which fsyncs the file and its directory, and from the directory
-     * fsync after the rename below.
+     * The temporary file must be a new file: writing through a symlink left at its name could write the raw key
+     * file directly, and the rename would then publish the symlink instead of the key.
+     *
+     * SecUtils_WriteNewFile fsyncs the file and its directory and reads the file back. That read may be served from
+     * the page cache, so it does not prove what reached storage; durability comes from the fsyncs, including the
+     * directory fsync after the rename below.
      */
+    if (SecSocProv_RmRawFile(tmp_file_name) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("Could not clear %s", tmp_file_name);
+        return SEC_RESULT_FAILURE;
+    }
+
     do {
-        if (SecUtils_WriteFile(tmp_file_name, data, data_length) != SEC_RESULT_SUCCESS) {
+        if (SecUtils_WriteNewFile(tmp_file_name, data, data_length) != SEC_RESULT_SUCCESS) {
             SEC_LOG_ERROR("Write failed for file :%s", tmp_file_name);
             break;
         }
@@ -805,8 +851,8 @@ Sec_Result store_raw_data(Sec_ProcessorHandle* processorHandle, Sec_StorageLoc l
     if (dir_fd >= 0)
         close(dir_fd);
 
-    if (status != SEC_RESULT_SUCCESS && SecUtils_FileExists(tmp_file_name))
-        SecUtils_RmFile(tmp_file_name);
+    if (status != SEC_RESULT_SUCCESS)
+        SecSocProv_RmRawFile(tmp_file_name);
 
     return status;
 }

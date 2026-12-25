@@ -533,7 +533,7 @@ struct RawKeyObstructionGuard {
 
     ~RawKeyObstructionGuard() {
         if (blocker != nullptr) {
-            unlink(blocker);
+            rmdir(blocker);
             SecKey_Delete(proc, object_id);
         }
     }
@@ -562,16 +562,16 @@ Sec_Result testKeyProvisionSocRawWriteFailure() {
             wv_key_id);
 
     SecKey_Delete(ctx.proc(), SEC_OBJECTID_WV_KEY);
-    unlink(tmp_file); // a dangling symlink left by an interrupted run is invisible to SecKey_Delete
+    rmdir(tmp_file); // a directory left by an interrupted run is not a key copy, so SecKey_Delete ignores it
     if (SecUtils_FileExists(key_file) || SecUtils_FileExists(raw_file) || SecUtils_FileExists(tmp_file)) {
         SEC_LOG_ERROR("Could not remove a leftover key before the test");
         return SEC_RESULT_FAILURE;
     }
 
-    // A dangling symlink at the temporary name makes the raw write fail after the exported key has been saved. It
-    // cannot be opened for reading, so replacing the key does not see it as a leftover copy that must be deleted.
-    if (symlink("sec_api_missing_dir/raw.key", tmp_file) != 0) {
-        SEC_LOG_ERROR("symlink failed, errno: %d", errno);
+    // A directory at the temporary name makes the raw write fail after the exported key has been saved. It is not a
+    // key copy, so replacing the key does not see it as a leftover that must be deleted.
+    if (mkdir(tmp_file, 0700) != 0) {
+        SEC_LOG_ERROR("mkdir failed, errno: %d", errno);
         return SEC_RESULT_FAILURE;
     }
     RawKeyObstructionGuard guard{ctx.proc(), SEC_OBJECTID_WV_KEY, tmp_file};
@@ -595,8 +595,8 @@ Sec_Result testKeyProvisionSocRawWriteFailure() {
     }
     ctx.releaseKey(keyHandle);
 
-    if (unlink(tmp_file) != 0) {
-        SEC_LOG_ERROR("unlink failed, errno: %d", errno);
+    if (rmdir(tmp_file) != 0) {
+        SEC_LOG_ERROR("rmdir failed, errno: %d", errno);
         return SEC_RESULT_FAILURE;
     }
     guard.blocker = nullptr;
@@ -811,6 +811,122 @@ Sec_Result testKeyRawKeyPathTooLong() {
             SecUtils_FileExists(user_key_file)) {
         SEC_LOG_ERROR("SecKey_Delete failed for an ordinary key");
         return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+// Removes whatever a failed check leaves at the raw key names, including files SecKey_Delete does not find.
+struct RawKeyFilesGuard {
+    Sec_ProcessorHandle* proc;
+    SEC_OBJECTID object_id;
+    const char* raw_file;
+    const char* tmp_file;
+
+    ~RawKeyFilesGuard() {
+        unlink(raw_file);
+        unlink(tmp_file);
+        SecKey_Delete(proc, object_id);
+    }
+};
+
+static bool pathExists(const char* path) {
+    struct stat st;
+    return lstat(path, &st) == 0;
+}
+
+Sec_Result testKeyDeleteRemovesUnreadableRawKey() {
+    TestCtx ctx;
+    if (ctx.init("/tmp/sec_api_test_global", "/tmp/sec_api_test_app") != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::shared_ptr<ProvKey> prov(TestCreds::getKey(TESTKEY_RSA2048_SGN_PRIV, TESTKC_RAW, SEC_OBJECTID_WV_KEY));
+    if (!prov) {
+        SEC_LOG_ERROR("TestCreds::getKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    const SEC_OBJECTID wv_key_id = SEC_OBJECTID_WV_KEY;
+    char raw_file[SEC_MAX_FILE_PATH_LEN];
+    snprintf(raw_file, sizeof(raw_file), "%s" SEC_OBJECTID_PATTERN "_raw.key", "/tmp/sec_api_test_app/", wv_key_id);
+    char tmp_file[SEC_MAX_FILE_PATH_LEN];
+    snprintf(tmp_file, sizeof(tmp_file), "%s" SEC_OBJECTID_PATTERN "_raw.key.tmp", "/tmp/sec_api_test_app/",
+            wv_key_id);
+    RawKeyFilesGuard guard{ctx.proc(), SEC_OBJECTID_WV_KEY, raw_file, tmp_file};
+
+    // Neither copy may survive a successful delete just because it cannot be opened for reading.
+    for (const char* unreadable : {raw_file, tmp_file}) {
+        if (SecKey_Provision(ctx.proc(), SEC_OBJECTID_WV_KEY, SEC_STORAGELOC_FILE, prov->kc, prov->key.data(),
+                    prov->key.size()) != SEC_RESULT_SUCCESS ||
+                (unreadable == tmp_file && SecUtils_WriteFile(tmp_file, prov->key.data(), prov->key.size()) !=
+                                                   SEC_RESULT_SUCCESS) ||
+                chmod(unreadable, 0) != 0) {
+            SEC_LOG_ERROR("Could not set up the unreadable file %s", unreadable);
+            return SEC_RESULT_FAILURE;
+        }
+
+        if (SecKey_Delete(ctx.proc(), SEC_OBJECTID_WV_KEY) != SEC_RESULT_SUCCESS || pathExists(raw_file) ||
+                pathExists(tmp_file)) {
+            SEC_LOG_ERROR("SecKey_Delete left or did not report the unreadable file %s", unreadable);
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+Sec_Result testKeyProvisionSocReplacesTmpSymlink() {
+    TestCtx ctx;
+    if (ctx.init("/tmp/sec_api_test_global", "/tmp/sec_api_test_app") != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::shared_ptr<ProvKey> prov(TestCreds::getKey(TESTKEY_RSA2048_SGN_PRIV, TESTKC_RAW, SEC_OBJECTID_WV_KEY));
+    if (!prov) {
+        SEC_LOG_ERROR("TestCreds::getKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    const SEC_OBJECTID wv_key_id = SEC_OBJECTID_WV_KEY;
+    char raw_file[SEC_MAX_FILE_PATH_LEN];
+    snprintf(raw_file, sizeof(raw_file), "%s" SEC_OBJECTID_PATTERN "_raw.key", "/tmp/sec_api_test_app/", wv_key_id);
+    char tmp_file[SEC_MAX_FILE_PATH_LEN];
+    snprintf(tmp_file, sizeof(tmp_file), "%s" SEC_OBJECTID_PATTERN "_raw.key.tmp", "/tmp/sec_api_test_app/",
+            wv_key_id);
+    const char* other_file = "/tmp/sec_api_test_symlink_target";
+    SecKey_Delete(ctx.proc(), SEC_OBJECTID_WV_KEY);
+    RawKeyFilesGuard guard{ctx.proc(), SEC_OBJECTID_WV_KEY, raw_file, tmp_file};
+
+    // A symlink at the temporary name must be replaced, not followed: neither to the raw key name, which would publish
+    // a symlink to itself, nor to an unrelated file, which must not be wiped or overwritten.
+    std::vector<SEC_BYTE> other(16, 0x5a);
+    for (const char* target : {static_cast<const char*>(raw_file), other_file}) {
+        if (SecUtils_WriteFile(other_file, other.data(), other.size()) != SEC_RESULT_SUCCESS ||
+                symlink(target, tmp_file) != 0) {
+            SEC_LOG_ERROR("Could not create the symlink, errno: %d", errno);
+            unlink(other_file);
+            return SEC_RESULT_FAILURE;
+        }
+
+        Sec_Result result = SecKey_Provision(ctx.proc(), SEC_OBJECTID_WV_KEY, SEC_STORAGELOC_FILE, prov->kc,
+                prov->key.data(), prov->key.size());
+        bool other_intact = rawKeyFileMatches(other_file, other);
+        unlink(other_file);
+
+        struct stat st;
+        if (result != SEC_RESULT_SUCCESS || lstat(raw_file, &st) != 0 || !S_ISREG(st.st_mode) ||
+                !rawKeyFileMatches(raw_file, prov->key) || pathExists(tmp_file) || !other_intact) {
+            SEC_LOG_ERROR("Provisioning followed a symlink to %s at the temporary name", target);
+            return SEC_RESULT_FAILURE;
+        }
+
+        if (SecKey_Delete(ctx.proc(), SEC_OBJECTID_WV_KEY) != SEC_RESULT_SUCCESS) {
+            SEC_LOG_ERROR("SecKey_Delete failed");
+            return SEC_RESULT_FAILURE;
+        }
     }
 
     return SEC_RESULT_SUCCESS;
