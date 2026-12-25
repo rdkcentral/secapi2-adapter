@@ -46,6 +46,12 @@
 #define PUBLIC_KEY_BUFFER_SIZE 4
 #define ISO_TIME_SIZE 24
 
+/*
+ * SEC_MAX_FILE_PATH_LEN is 4 KB on Linux and callers may run on small thread stacks (64 KB). Functions that hold path
+ * buffers are kept out of line, so the buffers are released on return instead of staying in the caller's frame.
+ */
+#define SEC_NOINLINE __attribute__((noinline))
+
 struct Sec_KeyHandle_struct {
     Sec_ProcessorHandle* processorHandle;
     Sec_KeyType key_type;
@@ -60,6 +66,19 @@ static Sec_Result retrieve_key_data(Sec_ProcessorHandle* processorHandle,
 
 static Sec_Result store_key_data(Sec_ProcessorHandle* processorHandle, Sec_StorageLoc location, SEC_OBJECTID object_id,
         Sec_KeyData* key_data);
+
+static SEC_NOINLINE Sec_Result write_key_files(Sec_ProcessorHandle* processorHandle, SEC_OBJECTID object_id,
+        Sec_KeyData* key_data);
+
+static SEC_NOINLINE SEC_BOOL raw_key_paths_fit(const char* app_dir, SEC_OBJECTID object_id);
+
+static SEC_NOINLINE SEC_BOOL raw_key_is_retractable(const char* app_dir, SEC_OBJECTID object_id);
+
+static SEC_NOINLINE Sec_Result delete_raw_key_files(const char* app_dir, SEC_OBJECTID object_id, SEC_SIZE* keys_found,
+        SEC_SIZE* keys_deleted);
+
+static SEC_NOINLINE void delete_exported_key_files(const char* app_dir, SEC_OBJECTID object_id, SEC_SIZE* keys_found,
+        SEC_SIZE* keys_deleted);
 
 static Sec_Result process_key_container(Sec_ProcessorHandle* processorHandle, SEC_OBJECTID object_id,
         Sec_KeyContainer in_key_container, void* data, SEC_SIZE data_length, Sec_Key* key,
@@ -611,15 +630,21 @@ Sec_Result SecKey_Provision(Sec_ProcessorHandle* processorHandle, SEC_OBJECTID o
         SEC_LOG_ERROR("Key data is too long");
         return SEC_RESULT_FAILURE;
     }
-    /*
-     * Check for Specific Object_id and Store in the memory to Process SoC vendor-specific provisioning
-     */
-    if (SecSocProv_SocVendorSpecific(object_id) == SEC_RESULT_SUCCESS) {
-       if (store_raw_data(processorHandle, location, object_id, data, data_length) == SEC_RESULT_FAILURE) { 
-           SEC_LOG_ERROR("Failed store_raw_data in SecKey_Provision");
-           return SEC_RESULT_FAILURE;
-       }
-       return SEC_RESULT_SUCCESS;
+
+    // TA provisioning reads both copies from app_dir, so SoC vendor-specific keys must be file backed.
+    if (SecSocProv_SocVendorSpecific(object_id) == SEC_RESULT_SUCCESS && location != SEC_STORAGELOC_FILE &&
+            location != SEC_STORAGELOC_FILE_SOFT_WRAPPED) {
+        SEC_LOG_ERROR("SoC vendor-specific key " SEC_OBJECTID_PATTERN " must be stored in a file", object_id);
+        return SEC_RESULT_INVALID_PARAMETERS;
+    }
+
+    // Check the raw key paths before anything is stored, so a key whose raw copy cannot be written safely (its
+    // temporary name would truncate, possibly to the raw key name itself) leaves the stored copies untouched.
+    if (SecSocProv_SocVendorSpecific(object_id) == SEC_RESULT_SUCCESS &&
+            raw_key_paths_fit(processorHandle->app_dir, object_id) != SEC_TRUE) {
+        SEC_LOG_ERROR("Raw key path for SoC vendor-specific key " SEC_OBJECTID_PATTERN " does not fit in app_dir",
+                object_id);
+        return SEC_RESULT_INVALID_PARAMETERS;
     }
 
     Sec_Key key;
@@ -639,6 +664,18 @@ Sec_Result SecKey_Provision(Sec_ProcessorHandle* processorHandle, SEC_OBJECTID o
                 key_length);
 
     SEC_FREE(key_buffer);
+
+    /*
+     * SoC vendor-specific keys are kept in two forms: the exported <id>.key (so older builds still work after a
+     * rollback) and the raw <id>_raw.key consumed by TA provisioning. The raw copy is written last so its presence
+     * means both copies were stored successfully.
+     */
+    if (result == SEC_RESULT_SUCCESS && SecSocProv_SocVendorSpecific(object_id) == SEC_RESULT_SUCCESS) {
+        result = store_raw_data(processorHandle, location, object_id, data, data_length);
+        if (result != SEC_RESULT_SUCCESS)
+            SEC_LOG_ERROR("Failed store_raw_data for object " SEC_OBJECTID_PATTERN, object_id);
+    }
+
     return result;
 }
 
@@ -1176,6 +1213,11 @@ Sec_Result SecKey_Delete(Sec_ProcessorHandle* processorHandle, SEC_OBJECTID obje
     SEC_SIZE keys_deleted = 0;
     CHECK_PROCHANDLE(processorHandle)
 
+    /* A raw key that cannot be retracted safely is kept with its exported key, so the pair stays consistent. */
+    if (processorHandle->app_dir != NULL &&
+            raw_key_is_retractable(processorHandle->app_dir, object_id) != SEC_TRUE)
+        return SEC_RESULT_ITEM_NON_REMOVABLE;
+
     /* ram */
     find_ram_key_data(processorHandle, object_id, &ram_key, &ram_key_parent);
     if (ram_key != NULL) {
@@ -1194,29 +1236,11 @@ Sec_Result SecKey_Delete(Sec_ProcessorHandle* processorHandle, SEC_OBJECTID obje
 
     /* file system */
     if (processorHandle->app_dir != NULL) {
-        char file_name[SEC_MAX_FILE_PATH_LEN];
-        snprintf(file_name, sizeof(file_name), "%s" SEC_KEY_FILENAME_PATTERN, processorHandle->app_dir, object_id);
-        if (SecUtils_FileExists(file_name)) {
-            SecUtils_RmFile(file_name);
-            ++keys_found;
+        Sec_Result result = delete_raw_key_files(processorHandle->app_dir, object_id, &keys_found, &keys_deleted);
+        if (result != SEC_RESULT_SUCCESS)
+            return result;
 
-            if (!SecUtils_FileExists(file_name))
-                ++keys_deleted;
-        }
-
-        char file_name_info[SEC_MAX_FILE_PATH_LEN];
-        snprintf(file_name_info, sizeof(file_name_info), "%s" SEC_KEYINFO_FILENAME_PATTERN, processorHandle->app_dir,
-                object_id);
-        if (!SecUtils_FileExists(file_name) && SecUtils_FileExists(file_name_info)) {
-            SecUtils_RmFile(file_name_info);
-        }
-
-        char file_name_verification[SEC_MAX_FILE_PATH_LEN];
-        snprintf(file_name_verification, sizeof(file_name_verification), "%s" SEC_VERIFICATION_FILENAME_PATTERN,
-                processorHandle->app_dir, object_id);
-        if (!SecUtils_FileExists(file_name) && SecUtils_FileExists(file_name_verification)) {
-            SecUtils_RmFile(file_name_verification);
-        }
+        delete_exported_key_files(processorHandle->app_dir, object_id, &keys_found, &keys_deleted);
     }
 
     if (keys_found == 0)
@@ -2386,7 +2410,12 @@ static Sec_Result store_key_data(Sec_ProcessorHandle* processorHandle, Sec_Stora
     Sec_RAMKeyData* ram_key;
 
     if (location == SEC_STORAGELOC_RAM || location == SEC_STORAGELOC_RAM_SOFT_WRAPPED) {
-        SecKey_Delete(processorHandle, object_id);
+        Sec_Result delete_result = SecKey_Delete(processorHandle, object_id);
+        if (delete_result != SEC_RESULT_SUCCESS && delete_result != SEC_RESULT_NO_SUCH_ITEM) {
+            SEC_LOG_ERROR("Could not replace key " SEC_OBJECTID_PATTERN ": the existing key was not deleted",
+                    object_id);
+            return delete_result;
+        }
 
         ram_key = calloc(1, sizeof(Sec_RAMKeyData));
         if (ram_key == NULL) {
@@ -2407,38 +2436,223 @@ static Sec_Result store_key_data(Sec_ProcessorHandle* processorHandle, Sec_Stora
             return SEC_RESULT_FAILURE;
         }
 
-        SecKey_Delete(processorHandle, object_id);
-
-        char file_name_key[SEC_MAX_FILE_PATH_LEN];
-        char file_name_info[SEC_MAX_FILE_PATH_LEN];
-        char file_name_verification[SEC_MAX_FILE_PATH_LEN];
-        snprintf(file_name_key, sizeof(file_name_key), "%s" SEC_KEY_FILENAME_PATTERN, processorHandle->app_dir,
-                object_id);
-        snprintf(file_name_info, sizeof(file_name_info), "%s" SEC_KEYINFO_FILENAME_PATTERN,
-                processorHandle->app_dir, object_id);
-        snprintf(file_name_verification, sizeof(file_name_verification), "%s" SEC_VERIFICATION_FILENAME_PATTERN,
-                processorHandle->app_dir, object_id);
-
-        if (SecUtils_WriteFile(file_name_key, key_data->key_container, key_data->kc_len) !=
-                        SEC_RESULT_SUCCESS ||
-                SecUtils_WriteFile(file_name_info, &key_data->info, sizeof(key_data->info)) !=
-                        SEC_RESULT_SUCCESS ||
-                write_verification_file(processorHandle, file_name_verification,
-                        key_data->key_container, key_data->kc_len,
-                        (SEC_BYTE*) &key_data->info, sizeof(key_data->info)) !=
-                        SEC_RESULT_SUCCESS) {
-            SEC_LOG_ERROR("Could not write info file");
-            SecUtils_RmFile(file_name_key);
-            SecUtils_RmFile(file_name_info);
-            SecUtils_RmFile(file_name_verification);
-            return SEC_RESULT_FAILURE;
+        // Never overwrite the exported key while an old copy (e.g. its raw key) survives, or they would diverge.
+        Sec_Result delete_result = SecKey_Delete(processorHandle, object_id);
+        if (delete_result != SEC_RESULT_SUCCESS && delete_result != SEC_RESULT_NO_SUCH_ITEM) {
+            SEC_LOG_ERROR("Could not replace key " SEC_OBJECTID_PATTERN ": the existing key was not deleted",
+                    object_id);
+            return delete_result;
         }
 
-        return SEC_RESULT_SUCCESS;
+        return write_key_files(processorHandle, object_id, key_data);
     }
 
     SEC_LOG_ERROR("Unimplemented location type");
     return SEC_RESULT_UNIMPLEMENTED_FEATURE;
+}
+
+static Sec_Result write_key_files(Sec_ProcessorHandle* processorHandle, SEC_OBJECTID object_id, Sec_KeyData* key_data) {
+    char file_name_key[SEC_MAX_FILE_PATH_LEN];
+    char file_name_info[SEC_MAX_FILE_PATH_LEN];
+    char file_name_verification[SEC_MAX_FILE_PATH_LEN];
+    snprintf(file_name_key, sizeof(file_name_key), "%s" SEC_KEY_FILENAME_PATTERN, processorHandle->app_dir,
+            object_id);
+    snprintf(file_name_info, sizeof(file_name_info), "%s" SEC_KEYINFO_FILENAME_PATTERN,
+            processorHandle->app_dir, object_id);
+    snprintf(file_name_verification, sizeof(file_name_verification), "%s" SEC_VERIFICATION_FILENAME_PATTERN,
+            processorHandle->app_dir, object_id);
+
+    if (SecUtils_WriteFile(file_name_key, key_data->key_container, key_data->kc_len) !=
+                    SEC_RESULT_SUCCESS ||
+            SecUtils_WriteFile(file_name_info, &key_data->info, sizeof(key_data->info)) !=
+                    SEC_RESULT_SUCCESS ||
+            write_verification_file(processorHandle, file_name_verification,
+                    key_data->key_container, key_data->kc_len,
+                    (SEC_BYTE*) &key_data->info, sizeof(key_data->info)) !=
+                    SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("Could not write info file");
+        SecUtils_RmFile(file_name_key);
+        SecUtils_RmFile(file_name_info);
+        SecUtils_RmFile(file_name_verification);
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+static SEC_BOOL raw_key_paths_fit(const char* app_dir, SEC_OBJECTID object_id) {
+    char path[SEC_MAX_FILE_PATH_LEN];
+    if (SecSocProv_RawKeyPath(app_dir, object_id, SEC_FALSE, path, sizeof(path)) != SEC_TRUE)
+        return SEC_FALSE;
+
+    return SecSocProv_RawKeyPath(app_dir, object_id, SEC_TRUE, path, sizeof(path));
+}
+
+/*
+ * Only SoC vendor-specific keys have raw files, so failing to look for one is an error only for those. Other keys, such
+ * as the RAM keys created during initialization, must keep working without access to app_dir.
+ */
+static Sec_Result raw_file_exists(SEC_OBJECTID object_id, const char* path, SEC_BOOL* exists) {
+    Sec_Result result = SecSocProv_RawFileExists(path, exists);
+    return SecSocProv_SocVendorSpecific(object_id) == SEC_RESULT_SUCCESS ? result : SEC_RESULT_SUCCESS;
+}
+
+/*
+ * Returns SEC_FALSE if a raw key exists whose temporary path does not fit, or if it cannot be determined whether raw
+ * files exist.
+ */
+static SEC_BOOL raw_key_is_retractable(const char* app_dir, SEC_OBJECTID object_id) {
+    char path[SEC_MAX_FILE_PATH_LEN];
+    SEC_BOOL exists = SEC_FALSE;
+    SEC_BOOL tmp_fits = SecSocProv_RawKeyPath(app_dir, object_id, SEC_TRUE, path, sizeof(path));
+    if (tmp_fits == SEC_TRUE && raw_file_exists(object_id, path, &exists) != SEC_RESULT_SUCCESS)
+        return SEC_FALSE;
+
+    if (SecSocProv_RawKeyPath(app_dir, object_id, SEC_FALSE, path, sizeof(path)) != SEC_TRUE)
+        return SEC_TRUE;
+
+    if (raw_file_exists(object_id, path, &exists) != SEC_RESULT_SUCCESS)
+        return SEC_FALSE;
+
+    if (exists == SEC_TRUE && tmp_fits != SEC_TRUE) {
+        SEC_LOG_ERROR("Cannot retract raw key %s: its temporary path does not fit", path);
+        return SEC_FALSE;
+    }
+
+    return SEC_TRUE;
+}
+
+/*
+ * rename does nothing, and still succeeds, if both names are hard links to the same file. Wiping the temporary file
+ * would then zero the published raw key, so remove such a temporary name first, without wiping it.
+ */
+static Sec_Result unlink_raw_key_alias(const char* file_name_raw, const char* file_name_raw_tmp) {
+    struct stat raw;
+    struct stat tmp;
+    if (lstat(file_name_raw, &raw) != 0 || lstat(file_name_raw_tmp, &tmp) != 0 || raw.st_dev != tmp.st_dev ||
+            raw.st_ino != tmp.st_ino)
+        return SEC_RESULT_SUCCESS;
+
+    if (unlink(file_name_raw_tmp) != 0) {
+        SEC_LOG_ERROR("Unlink of %s failed, errno: %d", file_name_raw_tmp, errno);
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+static Sec_Result delete_raw_key_files(const char* app_dir, SEC_OBJECTID object_id, SEC_SIZE* keys_found,
+        SEC_SIZE* keys_deleted) {
+    /*
+     * The raw key is only retracted and wiped through complete paths: with a long app_dir a truncated temporary
+     * name can equal the raw key name, so the rename would not retract it and the wipe would zero it in place.
+     */
+    char file_name_raw[SEC_MAX_FILE_PATH_LEN];
+    char file_name_raw_tmp[SEC_MAX_FILE_PATH_LEN];
+    if (SecSocProv_RawKeyPath(app_dir, object_id, SEC_FALSE, file_name_raw, sizeof(file_name_raw)) != SEC_TRUE ||
+            SecSocProv_RawKeyPath(app_dir, object_id, SEC_TRUE, file_name_raw_tmp, sizeof(file_name_raw_tmp)) !=
+                    SEC_TRUE)
+        return SEC_RESULT_SUCCESS;
+
+    /*
+     * Retract the raw key first, atomically: rename it to the temporary name and persist the rename before
+     * wiping anything. SecUtils_RmFile zero-fills before unlinking, so wiping <id>_raw.key in place, or wiping
+     * the renamed file before the rename is durable, could leave a durable zero-filled raw key behind after a
+     * power loss, and its presence means both copies are good. If the retraction cannot be made durable, stop
+     * and keep every copy.
+     */
+    SEC_BOOL raw_found = SEC_FALSE;
+    if (raw_file_exists(object_id, file_name_raw, &raw_found) != SEC_RESULT_SUCCESS)
+        return SEC_RESULT_ITEM_NON_REMOVABLE;
+    if (raw_found == SEC_TRUE) {
+        ++*keys_found;
+        if (unlink_raw_key_alias(file_name_raw, file_name_raw_tmp) != SEC_RESULT_SUCCESS)
+            return SEC_RESULT_ITEM_NON_REMOVABLE;
+
+        if (rename(file_name_raw, file_name_raw_tmp) != 0) {
+            SEC_LOG_ERROR("Rename of %s failed, errno: %d", file_name_raw, errno);
+            return SEC_RESULT_ITEM_NON_REMOVABLE;
+        }
+    }
+
+    /* The renamed raw key, or a leftover from an interrupted store_raw_data. */
+    SEC_BOOL tmp_found = SEC_FALSE;
+    if (raw_file_exists(object_id, file_name_raw_tmp, &tmp_found) != SEC_RESULT_SUCCESS)
+        return SEC_RESULT_ITEM_NON_REMOVABLE;
+    if (tmp_found == SEC_TRUE) {
+        ++*keys_found;
+
+        int dir_fd = open(app_dir, O_RDONLY | O_CLOEXEC); // NOLINT
+        SEC_BOOL synced = dir_fd >= 0 && fsync(dir_fd) == 0 ? SEC_TRUE : SEC_FALSE;
+        if (synced != SEC_TRUE)
+            SEC_LOG_ERROR("Fsync failed for directory: %s, errno: %d", app_dir, errno);
+        if (dir_fd >= 0)
+            close(dir_fd);
+        if (synced != SEC_TRUE) {
+            /*
+             * Put back a raw key this call renamed, so the stored copies stay as they were. A leftover
+             * temporary file is never renamed to the raw key name: it may be partial.
+             */
+            if (raw_found == SEC_TRUE && rename(file_name_raw_tmp, file_name_raw) != 0) {
+                SEC_LOG_ERROR("Could not restore %s, errno: %d; its contents remain in %s", file_name_raw, errno,
+                        file_name_raw_tmp);
+                return SEC_RESULT_FAILURE;
+            }
+
+            return SEC_RESULT_ITEM_NON_REMOVABLE;
+        }
+
+        if (SecSocProv_RmRawFile(file_name_raw_tmp) == SEC_RESULT_SUCCESS)
+            ++*keys_deleted;
+    }
+
+    /* Report the raw key as deleted only if nothing is left at its published name. */
+    SEC_BOOL raw_left = SEC_TRUE;
+    if (raw_found == SEC_TRUE && raw_file_exists(object_id, file_name_raw, &raw_left) == SEC_RESULT_SUCCESS &&
+            raw_left == SEC_FALSE)
+        ++*keys_deleted;
+
+    return SEC_RESULT_SUCCESS;
+}
+
+/* SecUtils_FileExists misses files that cannot be opened for reading, so look for the directory entry of those. */
+static SEC_BOOL exported_file_exists(const char* path) {
+    struct stat st;
+    return SecUtils_FileExists(path) || (lstat(path, &st) == 0 && S_ISREG(st.st_mode)) ? SEC_TRUE : SEC_FALSE;
+}
+
+static void delete_exported_file(const char* path) {
+    /* Wiping needs read and write access. If this fails, SecUtils_RmFile still unlinks the file. */
+    struct stat st;
+    if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+            (st.st_mode & (S_IRUSR | S_IWUSR)) != (S_IRUSR | S_IWUSR) && chmod(path, S_IRUSR | S_IWUSR) != 0)
+        SEC_LOG_ERROR("Chmod of %s failed, errno: %d", path, errno);
+
+    SecUtils_RmFile(path);
+}
+
+static void delete_exported_key_files(const char* app_dir, SEC_OBJECTID object_id, SEC_SIZE* keys_found,
+        SEC_SIZE* keys_deleted) {
+    char file_name[SEC_MAX_FILE_PATH_LEN];
+    snprintf(file_name, sizeof(file_name), "%s" SEC_KEY_FILENAME_PATTERN, app_dir, object_id);
+    if (exported_file_exists(file_name)) {
+        delete_exported_file(file_name);
+        ++*keys_found;
+
+        /* Keep the info and verification files of a key that could not be removed. */
+        if (exported_file_exists(file_name))
+            return;
+
+        ++*keys_deleted;
+    }
+
+    snprintf(file_name, sizeof(file_name), "%s" SEC_KEYINFO_FILENAME_PATTERN, app_dir, object_id);
+    if (exported_file_exists(file_name))
+        delete_exported_file(file_name);
+
+    snprintf(file_name, sizeof(file_name), "%s" SEC_VERIFICATION_FILENAME_PATTERN, app_dir, object_id);
+    if (exported_file_exists(file_name))
+        delete_exported_file(file_name);
 }
 
 static Sec_Result process_key_container(Sec_ProcessorHandle* processorHandle, SEC_OBJECTID object_id,

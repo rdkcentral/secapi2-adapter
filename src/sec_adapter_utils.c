@@ -122,7 +122,7 @@ static Sec_Result SecUtils_VerifyFile(const char* path, void* expected, SEC_SIZE
     return SEC_RESULT_SUCCESS;
 }
 
-Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len) {
+static Sec_Result write_file(const char* path, void* data, SEC_SIZE data_len, bool new_file) {
     Sec_Result sec_res = SEC_RESULT_FAILURE;
     FILE* f = NULL;
     int fdesc;
@@ -138,7 +138,20 @@ Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len) {
         }
 
         //open file
-        f = fopen(path, "wbe");
+        if (new_file) {
+            // O_EXCL also refuses a symlink at path, even a dangling one. The umask can remove bits from the mode given
+            // to open, so set it again.
+            int new_fdesc = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR); // NOLINT
+            if (new_fdesc >= 0) {
+                if (fchmod(new_fdesc, S_IRUSR | S_IWUSR) == 0)
+                    f = fdopen(new_fdesc, "wb");
+                if (f == NULL)
+                    close(new_fdesc);
+            }
+        } else {
+            f = fopen(path, "wbe");
+        }
+
         if (f == NULL) {
             SEC_LOG_ERROR("Could not open file: %s, errno: %d", path, errno);
             break;
@@ -221,6 +234,14 @@ Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len) {
     SEC_FREE(path_cpy);
 
     return sec_res;
+}
+
+Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len) {
+    return write_file(path, data, data_len, false);
+}
+
+Sec_Result SecUtils_WriteNewFile(const char* path, void* data, SEC_SIZE data_len) {
+    return write_file(path, data, data_len, true);
 }
 
 Sec_Result SecUtils_RmFile(const char* path) {

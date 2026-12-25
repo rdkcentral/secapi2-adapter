@@ -30,6 +30,7 @@
 #include "processor.h"
 #include "random.h"
 #include "sec_security.h"
+#include "sec_security_comcastids.h"
 #include "sign.h"
 #include "svp.h"
 #include "test_creds.h"
@@ -227,6 +228,25 @@ void runKeyTests(SuiteCtx* suite) { // NOLINT
             testKeyGetKeyInfo(SEC_OBJECTID_USER_BASE, TESTKEY_HMAC256, TESTKC_RAW, SEC_STORAGELOC_RAM_SOFT_WRAPPED))
 
     RUN_TEST(suite, testKeyNoSha(SEC_OBJECTID_USER_BASE, TESTKEY_AES128, TESTKC_RAW))
+    RUN_TEST(suite, testKeyProvisionStackUsage(SEC_OBJECTID_USER_BASE))
+    RUN_TEST(suite, testKeyProvisionStackUsage(SEC_OBJECTID_NETFLIX_KDE))
+    RUN_TEST(suite, testKeyProvisionSocRawFileMode())
+    RUN_TEST(suite, testWriteNewFileMode())
+    RUN_TEST(suite, testKeyDeleteRemovesUnreadableExportedKey(SEC_OBJECTID_USER_BASE))
+    RUN_TEST(suite, testKeyDeleteRemovesUnreadableExportedKey(SEC_OBJECTID_NETFLIX_KDE))
+    RUN_TEST(suite, testKeyDeleteSocHardLinkedTmp())
+#if ENABLE_SOC_PROVISION_WIDEVINE
+    RUN_TEST(suite, testKeyProvisionSocKeepsExportedAndRaw())
+    RUN_TEST(suite, testKeyProvisionSocRawWriteFailure())
+#if !defined(__APPLE__)
+    // macOS cannot create the near-4096-byte fixture required by this test.
+    RUN_TEST(suite, testKeyRawKeyPathTooLong())
+#endif
+    RUN_TEST(suite, testKeyDeleteKeepsRawKeyWhenRetractionFails())
+    RUN_TEST(suite, testKeyDeleteRestoresRawKeyWhenSyncFails())
+    RUN_TEST(suite, testKeyDeleteRemovesUnreadableRawKey())
+    RUN_TEST(suite, testKeyProvisionSocReplacesTmpSymlink())
+#endif
     RUN_TEST(suite, testKeyGenerate(SEC_OBJECTID_USER_BASE, SEC_KEYTYPE_AES_128, SEC_STORAGELOC_RAM, SEC_TRUE))
     RUN_TEST(suite, testKeyGenerate(SEC_OBJECTID_USER_BASE, SEC_KEYTYPE_HMAC_128, SEC_STORAGELOC_RAM, SEC_FALSE))
     RUN_TEST(suite, testKeyGenerate(SEC_OBJECTID_USER_BASE, SEC_KEYTYPE_HMAC_160, SEC_STORAGELOC_RAM, SEC_FALSE))

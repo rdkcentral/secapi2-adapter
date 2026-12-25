@@ -384,8 +384,18 @@ Sec_Result SecProcessor_Release(Sec_ProcessorHandle* processorHandle) {
         release_svp_buffer(processorHandle, processorHandle->opaque_buffer_handle->opaqueBufferHandle);
 
     /* release ram keys */
-    while (processorHandle->ram_keys != NULL)
-        SecKey_Delete(processorHandle, processorHandle->ram_keys->object_id);
+    while (processorHandle->ram_keys != NULL) {
+        Sec_RAMKeyData* ram_key = processorHandle->ram_keys;
+        Sec_RAMKeyData* next = ram_key->next;
+        SecKey_Delete(processorHandle, ram_key->object_id);
+
+        /* SecKey_Delete keeps every copy if the raw key file cannot be deleted safely. Do not loop on it forever. */
+        if (processorHandle->ram_keys != next) {
+            processorHandle->ram_keys = next;
+            Sec_Memset(ram_key, 0, sizeof(Sec_RAMKeyData));
+            SEC_FREE(ram_key);
+        }
+    }
 
     /* release ram bundles */
     while (processorHandle->ram_bundles != NULL)
