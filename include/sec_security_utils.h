@@ -73,7 +73,8 @@ Sec_Result SecUtils_ReadFile(const char* path, void* data, SEC_SIZE data_len, SE
 Sec_Result SecUtils_WriteFile(const char* path, void* data, SEC_SIZE data_len);
 
 /**
- * @brief Write the input data into a new file. Fails if anything, including a symlink, already exists at the path.
+ * @brief Write the input data into a new file that only its owner can read and write (mode 0600). Fails if anything,
+ * including a symlink, already exists at the path.
  *
  * @param path output file path
  * @param data data to write

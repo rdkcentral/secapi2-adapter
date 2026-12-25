@@ -360,6 +360,60 @@ static void* provisionThread(void* arg) {
 
 // Callers provision keys from threads with 64 KB stacks, so SecKey_Provision must leave most of that to them. The
 // thread gets a larger, pattern-filled stack, so exceeding the limit is reported instead of crashing the tests.
+struct UmaskGuard {
+    mode_t old_mask;
+
+    ~UmaskGuard() {
+        umask(old_mask);
+    }
+};
+
+Sec_Result testKeyProvisionSocRawFileMode() {
+    TestCtx ctx;
+    if (ctx.init("/tmp/sec_api_test_global", "/tmp/sec_api_test_app") != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    const SEC_OBJECTID id = SEC_OBJECTID_NETFLIX_KDE;
+    std::shared_ptr<ProvKey> prov(TestCreds::getKey(TESTKEY_AES128, TESTKC_RAW, id));
+    if (!prov) {
+        SEC_LOG_ERROR("TestCreds::getKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    char raw_file[SEC_MAX_FILE_PATH_LEN];
+    snprintf(raw_file, sizeof(raw_file), "%s" SEC_OBJECTID_PATTERN "_raw.key", "/tmp/sec_api_test_app/", id);
+
+    // The raw file holds the key in the clear, so only its owner may read it, even with the most permissive umask. The
+    // second round replaces a raw file that an older build left readable by everyone.
+    UmaskGuard guard{umask(0)};
+    for (int round = 0; round < 2; ++round) {
+        struct stat st;
+        if (SecKey_Provision(ctx.proc(), id, SEC_STORAGELOC_FILE, prov->kc, prov->key.data(), prov->key.size()) !=
+                        SEC_RESULT_SUCCESS ||
+                lstat(raw_file, &st) != 0) {
+            SEC_LOG_ERROR("Could not provision the raw key file, errno: %d", errno);
+            SecKey_Delete(ctx.proc(), id);
+            return SEC_RESULT_FAILURE;
+        }
+
+        if ((st.st_mode & 07777) != 0600) {
+            SEC_LOG_ERROR("The raw key file has mode %o, expected 600", static_cast<unsigned>(st.st_mode & 07777));
+            SecKey_Delete(ctx.proc(), id);
+            return SEC_RESULT_FAILURE;
+        }
+
+        if (round == 0 && chmod(raw_file, 0666) != 0) {
+            SEC_LOG_ERROR("chmod failed, errno: %d", errno);
+            SecKey_Delete(ctx.proc(), id);
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SecKey_Delete(ctx.proc(), id);
+}
+
 Sec_Result testKeyProvisionStackUsage(SEC_OBJECTID id) {
     const size_t stack_size = 512 * 1024;
     const size_t max_used = 32 * 1024;

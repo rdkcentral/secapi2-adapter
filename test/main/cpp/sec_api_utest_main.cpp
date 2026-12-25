@@ -230,6 +230,7 @@ void runKeyTests(SuiteCtx* suite) { // NOLINT
     RUN_TEST(suite, testKeyNoSha(SEC_OBJECTID_USER_BASE, TESTKEY_AES128, TESTKC_RAW))
     RUN_TEST(suite, testKeyProvisionStackUsage(SEC_OBJECTID_USER_BASE))
     RUN_TEST(suite, testKeyProvisionStackUsage(SEC_OBJECTID_NETFLIX_KDE))
+    RUN_TEST(suite, testKeyProvisionSocRawFileMode())
 #if ENABLE_SOC_PROVISION_WIDEVINE
     RUN_TEST(suite, testKeyProvisionSocKeepsExportedAndRaw())
     RUN_TEST(suite, testKeyProvisionSocRawWriteFailure())

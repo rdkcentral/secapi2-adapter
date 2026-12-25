@@ -37,6 +37,8 @@ Sec_Result testKeyNoSha(SEC_OBJECTID id, TestKey key, TestKc kc);
 
 Sec_Result testKeyProvisionStackUsage(SEC_OBJECTID id);
 
+Sec_Result testKeyProvisionSocRawFileMode();
+
 #if ENABLE_SOC_PROVISION_WIDEVINE
 Sec_Result testKeyProvisionSocKeepsExportedAndRaw();
 

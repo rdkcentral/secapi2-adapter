@@ -812,7 +812,8 @@ Sec_Result store_raw_data(Sec_ProcessorHandle* processorHandle, Sec_StorageLoc l
      * written, even after a crash or power loss. Write a temporary file, then atomically rename it.
      *
      * The temporary file must be a new file: writing through a symlink left at its name could write the raw key
-     * file directly, and the rename would then publish the symlink instead of the key.
+     * file directly, and the rename would then publish the symlink instead of the key. It holds the key in the
+     * clear, so it is created with mode 0600, which the rename keeps.
      *
      * SecUtils_WriteNewFile fsyncs the file and its directory and reads the file back. That read may be served from
      * the page cache, so it does not prove what reached storage; durability comes from the fsyncs, including the
