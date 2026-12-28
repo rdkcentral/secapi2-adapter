@@ -30,6 +30,10 @@ Sec_Result testKeyProvision(SEC_OBJECTID id, TestKey key, TestKc kc, Sec_Storage
 
 Sec_Result testKeyProvisionPemRsaPublic(SEC_OBJECTID id, Sec_StorageLoc loc);
 
+Sec_Result testKeyProvisionOversizedRsaPrivate(SEC_OBJECTID id, Sec_StorageLoc loc);
+
+Sec_Result testKeyProvisionOversizedEcPrivate(SEC_OBJECTID id, Sec_StorageLoc loc);
+
 Sec_Result testKeyProvisionDouble(SEC_OBJECTID id, TestKey key, TestKc kc, Sec_StorageLoc loc, TestKey key2, TestKc kc2,
         Sec_StorageLoc loc2);
 

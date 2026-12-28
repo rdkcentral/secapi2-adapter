@@ -22,6 +22,7 @@
 #include "sec_security_utils.h"
 #include "test_ctx.h"
 #include <cstdlib>
+#include <memory>
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
 #include <openssl/pem.h>
 #endif
@@ -289,6 +290,283 @@ Sec_Result testKeyProvisionPemRsaPublic(SEC_OBJECTID id, Sec_StorageLoc loc) {
 
     if (SecKey_GetKeyType(keyHandle) != SEC_KEYTYPE_RSA_2048_PUBLIC) {
         SEC_LOG_ERROR("Invalid key type");
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+namespace {
+
+// The key container input limit is SEC_KEYCONTAINER_MAX_LEN. The DER keys below are 4 bytes under it.
+const int kOversizedDerLen = static_cast<int>(SEC_KEYCONTAINER_MAX_LEN) - 4;
+
+typedef std::unique_ptr<BIGNUM, decltype(&BN_free)> BnPtr;
+
+BnPtr randomBn(int bits) {
+    BnPtr bn(BN_new(), BN_free);
+    // top = 0 sets the most significant bit, so the number has exactly 'bits' bits.
+    if (bn && BN_rand(bn.get(), bits, 0, 0) != 1) {
+        bn.reset();
+    }
+
+    return bn;
+}
+
+bool pkcs8LenExceedsLimit(EVP_PKEY* pkey) {
+    PKCS8_PRIV_KEY_INFO* p8 = EVP_PKEY2PKCS8(pkey);
+    int len = i2d_PKCS8_PRIV_KEY_INFO(p8, nullptr);
+    PKCS8_PRIV_KEY_INFO_free(p8);
+    return len > static_cast<int>(SEC_KEYCONTAINER_MAX_LEN);
+}
+
+// Builds a DER RSA 3072 private key with an inflated d, so that the DER key fits the container input limit but its
+// PKCS8 re-encoding does not.
+RSA* buildOversizedRsa(int dBits) {
+    BnPtr n = randomBn(3072);
+    BnPtr e(BN_new(), BN_free);
+    BnPtr d = randomBn(dBits);
+    BnPtr p = randomBn(1536);
+    BnPtr q = randomBn(1536);
+    BnPtr dmp1 = randomBn(1536);
+    BnPtr dmq1 = randomBn(1536);
+    BnPtr iqmp = randomBn(1536);
+    RSA* rsa = RSA_new();
+    if (!n || !e || !d || !p || !q || !dmp1 || !dmq1 || !iqmp || rsa == nullptr || BN_set_word(e.get(), 65537) != 1) {
+        RSA_free(rsa);
+        return nullptr;
+    }
+
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
+    rsa->n = n.release();
+    rsa->e = e.release();
+    rsa->d = d.release();
+    rsa->p = p.release();
+    rsa->q = q.release();
+    rsa->dmp1 = dmp1.release();
+    rsa->dmq1 = dmq1.release();
+    rsa->iqmp = iqmp.release();
+#else
+    if (RSA_set0_key(rsa, n.get(), e.get(), d.get()) != 1) {
+        RSA_free(rsa);
+        return nullptr;
+    }
+
+    n.release();
+    e.release();
+    d.release();
+    if (RSA_set0_factors(rsa, p.get(), q.get()) != 1) {
+        RSA_free(rsa);
+        return nullptr;
+    }
+
+    p.release();
+    q.release();
+    if (RSA_set0_crt_params(rsa, dmp1.get(), dmq1.get(), iqmp.get()) != 1) {
+        RSA_free(rsa);
+        return nullptr;
+    }
+
+    dmp1.release();
+    dmq1.release();
+    iqmp.release();
+#endif
+    return rsa;
+}
+
+bool buildOversizedRsaDer(std::vector<SEC_BYTE>& der) {
+    int dBits = 4800 * 8;
+    // The DER length of the key is not known in advance. Build a key, measure its DER length and correct d until the
+    // length is exactly kOversizedDerLen. Normally one correction is enough, the limit only stops an endless loop.
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        RSA* rsa = buildOversizedRsa(dBits);
+        if (rsa == nullptr) {
+            return false;
+        }
+
+        int len = i2d_RSAPrivateKey(rsa, nullptr);
+        if (len == kOversizedDerLen) {
+            der.resize(len);
+            unsigned char* p = der.data();
+            len = i2d_RSAPrivateKey(rsa, &p);
+            RSA_free(rsa);
+            return len == kOversizedDerLen;
+        }
+
+        RSA_free(rsa);
+        if (len <= 0) {
+            return false;
+        }
+
+        // Changing d by one byte changes the DER length by one byte.
+        dBits += (kOversizedDerLen - len) * 8;
+    }
+
+    return false;
+}
+
+// Builds an EC private key with explicit parameters of a custom curve (P-256 with a different b), so OpenSSL cannot
+// replace the parameters with a named curve and keeps the attacker supplied seed when it re-encodes the key.
+int encodeCustomCurveEcKey(EC_GROUP* group, size_t seedLen, std::vector<SEC_BYTE>& der) {
+    std::vector<unsigned char> seed(seedLen, 0xA5);
+    if (EC_GROUP_set_seed(group, seed.data(), seed.size()) == 0) {
+        return -1;
+    }
+
+    EC_KEY* key = EC_KEY_new();
+    BnPtr d(BN_new(), BN_free);
+    BN_CTX* bnCtx = BN_CTX_new();
+    EC_POINT* pub = EC_POINT_new(group);
+    int len = -1;
+    if (key != nullptr && d && bnCtx != nullptr && pub != nullptr && BN_set_word(d.get(), 123456789) == 1 &&
+            EC_KEY_set_group(key, group) == 1 && EC_KEY_set_private_key(key, d.get()) == 1 &&
+            EC_POINT_mul(group, pub, d.get(), nullptr, nullptr, bnCtx) == 1 && EC_KEY_set_public_key(key, pub) == 1) {
+        len = i2d_ECPrivateKey(key, nullptr);
+        if (len > 0) {
+            der.resize(len);
+            unsigned char* p = der.data();
+            len = i2d_ECPrivateKey(key, &p);
+        }
+    }
+
+    EC_POINT_free(pub);
+    BN_CTX_free(bnCtx);
+    EC_KEY_free(key);
+    return len;
+}
+
+bool buildOversizedEcDer(std::vector<SEC_BYTE>& der) {
+    bool result = false;
+    BN_CTX* bnCtx = BN_CTX_new();
+    EC_GROUP* nist = EC_GROUP_new_by_curve_name(NID_X9_62_prime256v1);
+    BnPtr p(BN_new(), BN_free);
+    BnPtr a(BN_new(), BN_free);
+    BnPtr b(BN_new(), BN_free);
+    BnPtr order(BN_new(), BN_free);
+    BnPtr cofactor(BN_new(), BN_free);
+    BnPtr x(BN_new(), BN_free);
+    EC_GROUP* group = nullptr;
+    EC_POINT* generator = nullptr;
+
+    do {
+        if (bnCtx == nullptr || nist == nullptr || !p || !a || !b || !order || !cofactor || !x ||
+                EC_GROUP_get_curve_GFp(nist, p.get(), a.get(), b.get(), bnCtx) != 1 ||
+                EC_GROUP_get_order(nist, order.get(), bnCtx) != 1 || BN_add_word(b.get(), 1) != 1 ||
+                BN_set_word(cofactor.get(), 1) != 1) {
+            break;
+        }
+
+        group = EC_GROUP_new_curve_GFp(p.get(), a.get(), b.get(), bnCtx);
+        if (group == nullptr) {
+            break;
+        }
+
+        generator = EC_POINT_new(group);
+        bool found = false;
+        for (unsigned long i = 1; generator != nullptr && i < 200 && !found; ++i) {
+            found = BN_set_word(x.get(), i) == 1 &&
+                    EC_POINT_set_compressed_coordinates_GFp(group, generator, x.get(), 0, bnCtx) == 1;
+        }
+
+        if (!found || EC_GROUP_set_generator(group, generator, order.get(), cofactor.get()) != 1) {
+            break;
+        }
+
+        // 0 selects explicit parameters instead of a named curve.
+        EC_GROUP_set_asn1_flag(group, 0);
+        size_t seedLen = 5000;
+        // The DER length of the key is not known in advance. Encode the key, measure its DER length and correct the
+        // seed until the length is exactly kOversizedDerLen. Normally one correction is enough, the limit only stops
+        // an endless loop.
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            int len = encodeCustomCurveEcKey(group, seedLen, der);
+            if (len == kOversizedDerLen) {
+                result = true;
+                break;
+            }
+
+            if (len <= 0) {
+                break;
+            }
+
+            // Changing the seed by one byte changes the DER length by one byte.
+            seedLen += kOversizedDerLen - len;
+        }
+    } while (false);
+
+    EC_POINT_free(generator);
+    EC_GROUP_free(group);
+    EC_GROUP_free(nist);
+    BN_CTX_free(bnCtx);
+    return result;
+}
+
+} // namespace
+
+Sec_Result testKeyProvisionOversizedRsaPrivate(SEC_OBJECTID id, Sec_StorageLoc loc) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::vector<SEC_BYTE> der;
+    if (!buildOversizedRsaDer(der)) {
+        SEC_LOG_ERROR("buildOversizedRsaDer failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    // Check that the test key is valid input and that its PKCS8 encoding is too large for the key buffer.
+    const unsigned char* p = der.data();
+    RSA* rsa = d2i_RSAPrivateKey(nullptr, &p, static_cast<long>(der.size()));
+    EVP_PKEY* pkey = EVP_PKEY_new();
+    if (rsa == nullptr || pkey == nullptr || EVP_PKEY_assign_RSA(pkey, rsa) != 1 || !pkcs8LenExceedsLimit(pkey)) {
+        SEC_LOG_ERROR("Invalid test key");
+        EVP_PKEY_free(pkey);
+        return SEC_RESULT_FAILURE;
+    }
+
+    EVP_PKEY_free(pkey);
+
+    Sec_Result result = SecKey_Provision(ctx.proc(), id, loc, SEC_KEYCONTAINER_DER_RSA_3072, der.data(), der.size());
+    if (result != SEC_RESULT_INVALID_PARAMETERS) {
+        SEC_LOG_ERROR("SecKey_Provision returned %d, expected SEC_RESULT_INVALID_PARAMETERS", result);
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+Sec_Result testKeyProvisionOversizedEcPrivate(SEC_OBJECTID id, Sec_StorageLoc loc) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::vector<SEC_BYTE> der;
+    if (!buildOversizedEcDer(der)) {
+        SEC_LOG_ERROR("buildOversizedEcDer failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    // Check that the test key is valid input and that its PKCS8 encoding is too large for the key buffer.
+    const unsigned char* p = der.data();
+    EC_KEY* ecKey = d2i_ECPrivateKey(nullptr, &p, static_cast<long>(der.size()));
+    EVP_PKEY* pkey = EVP_PKEY_new();
+    if (ecKey == nullptr || pkey == nullptr || EVP_PKEY_assign_EC_KEY(pkey, ecKey) != 1 ||
+            !pkcs8LenExceedsLimit(pkey)) {
+        SEC_LOG_ERROR("Invalid test key");
+        EVP_PKEY_free(pkey);
+        return SEC_RESULT_FAILURE;
+    }
+
+    EVP_PKEY_free(pkey);
+
+    Sec_Result result = SecKey_Provision(ctx.proc(), id, loc, SEC_KEYCONTAINER_DER_ECC_NISTP256, der.data(),
+            der.size());
+    if (result != SEC_RESULT_INVALID_PARAMETERS) {
+        SEC_LOG_ERROR("SecKey_Provision returned %d, expected SEC_RESULT_INVALID_PARAMETERS", result);
         return SEC_RESULT_FAILURE;
     }
 
