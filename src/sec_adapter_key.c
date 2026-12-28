@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2025 Comcast Cable Communications Management, LLC
+ * Copyright 2020-2026 Comcast Cable Communications Management, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -2768,6 +2768,7 @@ static Sec_Result process_rsa_key_container(Sec_KeyContainer in_key_container, S
             // Validate the key and convert to RSA.
             BIO* bio = BIO_new_mem_buf(data, (int) data_length);
             rsa = PEM_read_bio_RSAPrivateKey(bio, &rsa, disable_passphrase_prompt, NULL);
+            SEC_BIO_FREE(bio);
             Sec_KeyType key_type = SecKey_GetKeyTypeForClearKeyContainer(in_key_container);
             if ((rsa == NULL) || ((SEC_SIZE) RSA_size(rsa) != SecKey_GetKeyLenForKeyType(key_type))) {
                 SEC_RSA_FREE(rsa);
@@ -2805,14 +2806,22 @@ static Sec_Result process_rsa_key_container(Sec_KeyContainer in_key_container, S
     }
 
     PKCS8_PRIV_KEY_INFO* private_key = EVP_PKEY2PKCS8(evp_pkey);
-    *key_length = i2d_PKCS8_PRIV_KEY_INFO(private_key, &p_data);
     EVP_PKEY_free(evp_pkey);
-    PKCS8_PRIV_KEY_INFO_free(private_key);
-    if (*key_length <= 0) {
+    int der_len = i2d_PKCS8_PRIV_KEY_INFO(private_key, NULL);
+    if (der_len <= 0 || (SEC_SIZE) der_len > SEC_KEYCONTAINER_MAX_LEN) {
+        PKCS8_PRIV_KEY_INFO_free(private_key);
         SEC_LOG_ERROR("Invalid RSA key container");
         return SEC_RESULT_INVALID_PARAMETERS;
     }
 
+    der_len = i2d_PKCS8_PRIV_KEY_INFO(private_key, &p_data);
+    PKCS8_PRIV_KEY_INFO_free(private_key);
+    if (der_len <= 0) {
+        SEC_LOG_ERROR("Invalid RSA key container");
+        return SEC_RESULT_INVALID_PARAMETERS;
+    }
+
+    *key_length = (SEC_SIZE) der_len;
     return SEC_RESULT_SUCCESS;
 }
 
@@ -2866,7 +2875,9 @@ static Sec_Result process_rsa_public_key_container(Sec_KeyContainer in_key_conta
         case SEC_KEYCONTAINER_PEM_RSA_2048_PUBLIC:
         case SEC_KEYCONTAINER_PEM_RSA_3072_PUBLIC: {
             BIO* bio = BIO_new_mem_buf(data, (int) data_length);
-            EVP_PKEY* evp_pkey = PEM_read_bio_PUBKEY(bio, &evp_pkey, disable_passphrase_prompt, NULL);
+            EVP_PKEY* evp_pkey = NULL;
+            evp_pkey = PEM_read_bio_PUBKEY(bio, &evp_pkey, disable_passphrase_prompt, NULL);
+            SEC_BIO_FREE(bio);
             if (evp_pkey == NULL) {
                 SEC_LOG_ERROR("PEM_read_bio_PUBKEY failed");
                 return SEC_RESULT_INVALID_PARAMETERS;
@@ -3007,14 +3018,22 @@ static Sec_Result process_ec_key_container(Sec_KeyContainer in_key_container, SE
     }
 
     PKCS8_PRIV_KEY_INFO* private_key = EVP_PKEY2PKCS8(evp_pkey);
-    *key_length = i2d_PKCS8_PRIV_KEY_INFO(private_key, &p_data);
     EVP_PKEY_free(evp_pkey);
-    PKCS8_PRIV_KEY_INFO_free(private_key);
-    if (*key_length <= 0) {
+    int der_len = i2d_PKCS8_PRIV_KEY_INFO(private_key, NULL);
+    if (der_len <= 0 || (SEC_SIZE) der_len > SEC_KEYCONTAINER_MAX_LEN) {
+        PKCS8_PRIV_KEY_INFO_free(private_key);
         SEC_LOG_ERROR("Invalid EC key container");
         return SEC_RESULT_INVALID_PARAMETERS;
     }
 
+    der_len = i2d_PKCS8_PRIV_KEY_INFO(private_key, &p_data);
+    PKCS8_PRIV_KEY_INFO_free(private_key);
+    if (der_len <= 0) {
+        SEC_LOG_ERROR("Invalid EC key container");
+        return SEC_RESULT_INVALID_PARAMETERS;
+    }
+
+    *key_length = (SEC_SIZE) der_len;
     return SEC_RESULT_SUCCESS;
 }
 
@@ -3069,6 +3088,7 @@ static Sec_Result process_ec_public_key_container(Sec_KeyContainer in_key_contai
             BIO* bio = BIO_new_mem_buf(data, (int) data_length);
             EVP_PKEY* evp_pkey = NULL;
             evp_pkey = PEM_read_bio_PUBKEY(bio, &evp_pkey, disable_passphrase_prompt, NULL);
+            SEC_BIO_FREE(bio);
             if (evp_pkey == NULL) {
                 SEC_LOG_ERROR("PEM_read_bio_PUBKEY failed");
                 return SEC_RESULT_INVALID_PARAMETERS;
