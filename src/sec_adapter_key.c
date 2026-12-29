@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2025 Comcast Cable Communications Management, LLC
+ * Copyright 2020-2026 Comcast Cable Communications Management, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -3034,7 +3034,6 @@ static Sec_Result process_ec_public_key_container(Sec_KeyContainer in_key_contai
         }
         case SEC_KEYCONTAINER_RAW_ECC_NISTP256_PUBLIC: {
             Sec_ECCRawPublicKey* binary = (Sec_ECCRawPublicKey*) data;
-            BN_CTX* bn_ctx = BN_CTX_new();
 
             if (*key_length < sizeof(Sec_ECCRawPublicKey)) {
                 SEC_LOG_ERROR("Invalid key container length");
@@ -3043,6 +3042,13 @@ static Sec_Result process_ec_public_key_container(Sec_KeyContainer in_key_contai
 
             if (binary->type != SEC_KEYTYPE_ECC_NISTP256_PUBLIC && binary->type != SEC_KEYTYPE_ECC_NISTP256)
                 return SEC_RESULT_INVALID_PARAMETERS;
+
+            if (Sec_BEBytesToUint32(binary->key_len) != SEC_ECC_NISTP256_KEY_LEN) {
+                SEC_LOG_ERROR("Invalid ECC key length");
+                return SEC_RESULT_INVALID_PARAMETERS;
+            }
+
+            BN_CTX* bn_ctx = BN_CTX_new();
 
             //create ec_key structure with NIST p256 curve;
             *ec_key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);

@@ -1429,3 +1429,33 @@ Sec_Result testCertVerifyInvalidEccPublicKey(SEC_OBJECTID id) {
 
     return SEC_RESULT_SUCCESS;
 }
+
+Sec_Result testKeyProvisionInvalidEccPublicKey(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (GetTestEccPublicKey(&pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("GetTestEccPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::vector<Sec_ECCRawPublicKey> bad_keys = {PadEccCoordinates(pub_key)};
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        bad_keys.push_back(pub_key);
+        Sec_Uint32ToBEBytes(key_len, bad_keys.back().key_len);
+    }
+
+    for (Sec_ECCRawPublicKey& bad_key : bad_keys) {
+        if (SecKey_Provision(ctx.proc(), id, SEC_STORAGELOC_RAM, SEC_KEYCONTAINER_RAW_ECC_NISTP256_PUBLIC,
+                    reinterpret_cast<SEC_BYTE*>(&bad_key), sizeof(bad_key)) != SEC_RESULT_INVALID_PARAMETERS) {
+            SEC_LOG_ERROR("A key with key_len %u was not rejected", Sec_BEBytesToUint32(bad_key.key_len));
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
