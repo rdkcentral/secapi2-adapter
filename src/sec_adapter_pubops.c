@@ -58,11 +58,10 @@ static EC_KEY* SecUtils_ECCFromPubBinary(Sec_ECCRawPublicKey* binary) {
     if (Sec_BEBytesToUint32(binary->key_len) != SEC_ECC_NISTP256_KEY_LEN)
         return NULL;
 
-    BN_CTX* ctx = BN_CTX_new();
-
     if (binary->type != SEC_KEYTYPE_ECC_NISTP256_PUBLIC && binary->type != SEC_KEYTYPE_ECC_NISTP256)
         return NULL;
 
+    BN_CTX* ctx = BN_CTX_new();
     //create ec_key structure with NIST p256 curve;
     EC_KEY* ec_key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
     const EC_GROUP* group = EC_KEY_get0_group(ec_key);

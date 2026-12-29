@@ -80,4 +80,6 @@ Sec_Result testKeyProvisionInvalidEccPrivateKey(SEC_OBJECTID id);
 
 Sec_Result testECCFromPubBinaryInvalidKeyLen();
 
+Sec_Result testEccPublicKeyInvalidType(SEC_OBJECTID id);
+
 #endif // KEY_H

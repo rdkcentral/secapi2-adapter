@@ -1510,3 +1510,38 @@ Sec_Result testECCFromPubBinaryInvalidKeyLen() {
 
     return SEC_RESULT_SUCCESS;
 }
+
+Sec_Result testEccPublicKeyInvalidType(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_CertificateHandle* certificateHandle = ctx.provisionCert(id, SEC_STORAGELOC_RAM, TESTCERT_EC);
+    if (certificateHandle == nullptr) {
+        SEC_LOG_ERROR("ctx.provisionCert failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (SecCertificate_ExtractECCPublicKey(certificateHandle, &pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecCertificate_ExtractECCPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    pub_key.type = SEC_KEYTYPE_AES_128;
+    if (SecCertificate_VerifyWithRawECCPublicKey(certificateHandle, &pub_key) == SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("A key of the wrong type was accepted");
+        return SEC_RESULT_FAILURE;
+    }
+
+    EC_KEY* ec_key = SecUtils_ECCFromPubBinary(&pub_key);
+    if (ec_key != nullptr) {
+        SEC_LOG_ERROR("A key of the wrong type was accepted");
+        EC_KEY_free(ec_key);
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}

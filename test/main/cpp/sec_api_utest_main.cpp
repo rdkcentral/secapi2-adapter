@@ -1326,6 +1326,7 @@ void runEccKeyTests(SuiteCtx* suite) {
     RUN_TEST(suite, testKeyProvisionInvalidEccPublicKey(SEC_OBJECTID_USER_BASE))
     RUN_TEST(suite, testKeyProvisionInvalidEccPrivateKey(SEC_OBJECTID_USER_BASE))
     RUN_TEST(suite, testECCFromPubBinaryInvalidKeyLen())
+    RUN_TEST(suite, testEccPublicKeyInvalidType(SEC_OBJECTID_USER_BASE))
 }
 
 int testIt(int argc, char* argv[]) { // NOLINT
