@@ -1459,3 +1459,25 @@ Sec_Result testKeyProvisionInvalidEccPublicKey(SEC_OBJECTID id) {
 
     return SEC_RESULT_SUCCESS;
 }
+
+Sec_Result testKeyProvisionInvalidEccPrivateKey(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPrivateKey bad_key;
+    memset(&bad_key, 1, sizeof(bad_key));
+    bad_key.type = SEC_KEYTYPE_ECC_NISTP256;
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        if (SecKey_Provision(ctx.proc(), id, SEC_STORAGELOC_RAM, SEC_KEYCONTAINER_RAW_ECC_NISTP256,
+                    reinterpret_cast<SEC_BYTE*>(&bad_key), sizeof(bad_key)) != SEC_RESULT_INVALID_PARAMETERS) {
+            SEC_LOG_ERROR("A key with key_len %u was not rejected", key_len);
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}

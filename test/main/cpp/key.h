@@ -76,4 +76,6 @@ Sec_Result testCertVerifyInvalidEccPublicKey(SEC_OBJECTID id);
 
 Sec_Result testKeyProvisionInvalidEccPublicKey(SEC_OBJECTID id);
 
+Sec_Result testKeyProvisionInvalidEccPrivateKey(SEC_OBJECTID id);
+
 #endif // KEY_H

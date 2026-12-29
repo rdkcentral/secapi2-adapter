@@ -2932,6 +2932,11 @@ static Sec_Result process_ec_key_container(Sec_KeyContainer in_key_container, SE
                 return SEC_RESULT_INVALID_PARAMETERS;
             }
 
+            if (Sec_BEBytesToUint32(rawPrivateKey->key_len) != SEC_ECC_NISTP256_KEY_LEN) {
+                SEC_LOG_ERROR("Invalid ECC key length");
+                return SEC_RESULT_INVALID_PARAMETERS;
+            }
+
             ec_key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
             BIGNUM* private_key_bn = BN_bin2bn(rawPrivateKey->prv, (int) Sec_BEBytesToUint32(rawPrivateKey->key_len),
                     NULL);
