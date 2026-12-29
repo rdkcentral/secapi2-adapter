@@ -1481,3 +1481,32 @@ Sec_Result testKeyProvisionInvalidEccPrivateKey(SEC_OBJECTID id) {
 
     return SEC_RESULT_SUCCESS;
 }
+
+Sec_Result testECCFromPubBinaryInvalidKeyLen() {
+    Sec_ECCRawPublicKey pub_key;
+    if (GetTestEccPublicKey(&pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("GetTestEccPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey padded_key = PadEccCoordinates(pub_key);
+    EC_KEY* ec_key = SecUtils_ECCFromPubBinary(&padded_key);
+    if (ec_key != nullptr) {
+        SEC_LOG_ERROR("The key with padded coordinates was accepted");
+        EC_KEY_free(ec_key);
+        return SEC_RESULT_FAILURE;
+    }
+
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_ECCRawPublicKey bad_key = pub_key;
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        ec_key = SecUtils_ECCFromPubBinary(&bad_key);
+        if (ec_key != nullptr) {
+            SEC_LOG_ERROR("key_len %u was accepted", key_len);
+            EC_KEY_free(ec_key);
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
