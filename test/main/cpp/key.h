@@ -68,4 +68,8 @@ Sec_Result testKeyDeriveConcatKDFBaseKey(Sec_KeyType typeDerived, Sec_StorageLoc
 
 Sec_Result testExportProvisionedKey(TestKey key, TestKc kc);
 
+Sec_Result testKeyExchangeInvalidEccPublicKey(SEC_OBJECTID id);
+
+Sec_Result testKeyECDHKeyAgreementInvalidEccPublicKey(SEC_OBJECTID id_derived, SEC_OBJECTID id_priv);
+
 #endif // KEY_H

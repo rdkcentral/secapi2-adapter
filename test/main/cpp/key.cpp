@@ -22,6 +22,7 @@
 #include "sec_security_utils.h"
 #include "test_ctx.h"
 #include <cstdlib>
+#include <memory>
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
 #include <openssl/pem.h>
 #endif
@@ -1280,4 +1281,97 @@ Sec_Result testExportProvisionedKey(TestKey key, TestKc kc) {
 
     SecKey_Release(exportedKeyHandle);
     return SEC_RESULT_SUCCESS;
+}
+
+static const uint32_t INVALID_ECC_KEY_LENGTHS[] = {0, SEC_ECC_NISTP256_KEY_LEN - 1, SEC_ECC_NISTP256_KEY_LEN + 1,
+        SEC_EC_KEY_MAX_LEN, 0x2000000, 0xffffffff};
+
+static Sec_Result GetTestEccPublicKey(Sec_ECCRawPublicKey* pub_key) {
+    std::shared_ptr<EC_KEY> ec_key(TestCreds::asOpenSslEcKey(TESTKEY_EC_PRIV), EC_KEY_free);
+    if (ec_key == nullptr) {
+        SEC_LOG_ERROR("TestCreds::asOpenSslEcKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    return ECCToPubBinary(ec_key.get(), pub_key);
+}
+
+Sec_Result testKeyExchangeInvalidEccPublicKey(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (GetTestEccPublicKey(&pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("GetTestEccPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECDHParameters ecdh_params;
+    ecdh_params.curve = NISTP256;
+    Sec_KeyExchangeHandle* keyExchangeHandle = nullptr;
+    if (SecKeyExchange_GetInstance(ctx.proc(), SEC_KEYEXCHANGE_ECDH, &ecdh_params, &keyExchangeHandle) !=
+            SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecKeyExchange_GetInstance failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey own_pub_key;
+    if (SecKeyExchange_GenerateKeys(keyExchangeHandle, reinterpret_cast<SEC_BYTE*>(&own_pub_key),
+                sizeof(own_pub_key)) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecKeyExchange_GenerateKeys failed");
+        SecKeyExchange_Release(keyExchangeHandle);
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_Result result = SEC_RESULT_SUCCESS;
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_ECCRawPublicKey bad_key = pub_key;
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        if (SecKeyExchange_ComputeSecret(keyExchangeHandle, reinterpret_cast<SEC_BYTE*>(&bad_key), sizeof(bad_key),
+                    SEC_KEYTYPE_AES_128, id, SEC_STORAGELOC_RAM) == SEC_RESULT_SUCCESS) {
+            SEC_LOG_ERROR("key_len %u was accepted", key_len);
+            result = SEC_RESULT_FAILURE;
+        }
+    }
+
+    SecKeyExchange_Release(keyExchangeHandle);
+    return result;
+}
+
+Sec_Result testKeyECDHKeyAgreementInvalidEccPublicKey(SEC_OBJECTID id_derived, SEC_OBJECTID id_priv) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_KeyHandle* keyHandle = ctx.provisionKey(id_priv, SEC_STORAGELOC_RAM, TESTKEY_EC_PRIV, TESTKC_CONDITIONAL);
+    if (keyHandle == nullptr) {
+        SEC_LOG_ERROR("ctx.provisionKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (GetTestEccPublicKey(&pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("GetTestEccPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::vector<SEC_BYTE> other_info = TestCtx::random(52);
+    Sec_Result result = SEC_RESULT_SUCCESS;
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_ECCRawPublicKey bad_key = pub_key;
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        if (SecKey_ECDHKeyAgreementWithKDF(keyHandle, &bad_key, SEC_KEYTYPE_AES_128, id_derived, SEC_STORAGELOC_RAM,
+                    SEC_KDF_CONCAT, SEC_DIGESTALGORITHM_SHA256, &other_info[0], other_info.size()) ==
+                SEC_RESULT_SUCCESS) {
+            SEC_LOG_ERROR("key_len %u was accepted", key_len);
+            result = SEC_RESULT_FAILURE;
+        }
+    }
+
+    return result;
 }
