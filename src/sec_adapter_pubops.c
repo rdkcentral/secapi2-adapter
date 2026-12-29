@@ -55,6 +55,9 @@ static RSA* SecUtils_RSAFromPubBinary(Sec_RSARawPublicKey* binary) {
 }
 
 static EC_KEY* SecUtils_ECCFromPubBinary(Sec_ECCRawPublicKey* binary) {
+    if (Sec_BEBytesToUint32(binary->key_len) != SEC_ECC_NISTP256_KEY_LEN)
+        return NULL;
+
     BN_CTX* ctx = BN_CTX_new();
 
     if (binary->type != SEC_KEYTYPE_ECC_NISTP256_PUBLIC && binary->type != SEC_KEYTYPE_ECC_NISTP256)

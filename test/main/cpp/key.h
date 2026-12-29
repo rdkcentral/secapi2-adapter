@@ -72,4 +72,6 @@ Sec_Result testKeyExchangeInvalidEccPublicKey(SEC_OBJECTID id);
 
 Sec_Result testKeyECDHKeyAgreementInvalidEccPublicKey(SEC_OBJECTID id_derived, SEC_OBJECTID id_priv);
 
+Sec_Result testCertVerifyInvalidEccPublicKey(SEC_OBJECTID id);
+
 #endif // KEY_H

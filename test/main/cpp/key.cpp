@@ -1296,6 +1296,15 @@ static Sec_Result GetTestEccPublicKey(Sec_ECCRawPublicKey* pub_key) {
     return ECCToPubBinary(ec_key.get(), pub_key);
 }
 
+static Sec_ECCRawPublicKey PadEccCoordinates(Sec_ECCRawPublicKey pub_key) {
+    memmove(pub_key.x + 1, pub_key.x, SEC_ECC_NISTP256_KEY_LEN);
+    memmove(pub_key.y + 1, pub_key.y, SEC_ECC_NISTP256_KEY_LEN);
+    pub_key.x[0] = 0;
+    pub_key.y[0] = 0;
+    Sec_Uint32ToBEBytes(SEC_ECC_NISTP256_KEY_LEN + 1, pub_key.key_len);
+    return pub_key;
+}
+
 Sec_Result testKeyExchangeInvalidEccPublicKey(SEC_OBJECTID id) {
     TestCtx ctx;
     if (ctx.init() != SEC_RESULT_SUCCESS) {
@@ -1382,4 +1391,41 @@ Sec_Result testKeyECDHKeyAgreementInvalidEccPublicKey(SEC_OBJECTID id_derived, S
     }
 
     return result;
+}
+
+Sec_Result testCertVerifyInvalidEccPublicKey(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_CertificateHandle* certificateHandle = ctx.provisionCert(id, SEC_STORAGELOC_RAM, TESTCERT_EC);
+    if (certificateHandle == nullptr) {
+        SEC_LOG_ERROR("ctx.provisionCert failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (SecCertificate_ExtractECCPublicKey(certificateHandle, &pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecCertificate_ExtractECCPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey padded_key = PadEccCoordinates(pub_key);
+    if (SecCertificate_VerifyWithRawECCPublicKey(certificateHandle, &padded_key) == SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("The key with padded coordinates was accepted");
+        return SEC_RESULT_FAILURE;
+    }
+
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_ECCRawPublicKey bad_key = pub_key;
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        if (SecCertificate_VerifyWithRawECCPublicKey(certificateHandle, &bad_key) == SEC_RESULT_SUCCESS) {
+            SEC_LOG_ERROR("key_len %u was accepted", key_len);
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
 }
