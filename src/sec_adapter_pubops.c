@@ -643,6 +643,7 @@ Sec_Result Pubops_ExtractECCPubToPUBKEYDer(Sec_ECCRawPublicKey* eccRawPublicKey,
     EC_KEY* ec_key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
     if (o2i_ECPublicKey(&ec_key, &p_temp_ec_public, (long) sizeof(temp_ec_public)) == NULL) {
         SEC_LOG_ERROR("o2i_ECPublicKey failed");
+        EC_KEY_free(ec_key);
         return SEC_RESULT_FAILURE;
     }
 

@@ -1337,6 +1337,14 @@ Sec_Result testKeyExchangeInvalidEccPublicKey(SEC_OBJECTID id) {
         }
     }
 
+    Sec_ECCRawPublicKey off_curve_key = pub_key;
+    off_curve_key.y[SEC_ECC_NISTP256_KEY_LEN - 1] ^= 0x01;
+    if (SecKeyExchange_ComputeSecret(keyExchangeHandle, reinterpret_cast<SEC_BYTE*>(&off_curve_key),
+                sizeof(off_curve_key), SEC_KEYTYPE_AES_128, id, SEC_STORAGELOC_RAM) == SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("A point that is not on the curve was accepted");
+        result = SEC_RESULT_FAILURE;
+    }
+
     SecKeyExchange_Release(keyExchangeHandle);
     return result;
 }
