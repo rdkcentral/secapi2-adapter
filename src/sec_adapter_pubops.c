@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2025 Comcast Cable Communications Management, LLC
+ * Copyright 2020-2026 Comcast Cable Communications Management, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -55,6 +55,9 @@ static RSA* SecUtils_RSAFromPubBinary(Sec_RSARawPublicKey* binary) {
 }
 
 static EC_KEY* SecUtils_ECCFromPubBinary(Sec_ECCRawPublicKey* binary) {
+    if (Sec_BEBytesToUint32(binary->key_len) != SEC_ECC_NISTP256_KEY_LEN)
+        return NULL;
+
     BN_CTX* ctx = BN_CTX_new();
 
     if (binary->type != SEC_KEYTYPE_ECC_NISTP256_PUBLIC && binary->type != SEC_KEYTYPE_ECC_NISTP256)
@@ -630,26 +633,31 @@ Sec_Result Pubops_HMAC(Sec_MacAlgorithm alg, SEC_BYTE* key, SEC_SIZE key_len, SE
 
 Sec_Result Pubops_ExtractECCPubToPUBKEYDer(Sec_ECCRawPublicKey* eccRawPublicKey, SEC_BYTE** out, SEC_SIZE* outLength) {
 
-    size_t temp_ec_public_length = Sec_BEBytesToUint32(eccRawPublicKey->key_len);
-    SEC_BYTE temp_ec_public[temp_ec_public_length * 2 + 1];
-    temp_ec_public[0] = POINT_CONVERSION_UNCOMPRESSED;
-    memcpy(temp_ec_public + 1, eccRawPublicKey->x, temp_ec_public_length);
-    memcpy(temp_ec_public + 1 + temp_ec_public_length, eccRawPublicKey->y, temp_ec_public_length);
-    const unsigned char* p_temp_ec_public = temp_ec_public;
-    EC_KEY* ec_key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
-    if (o2i_ECPublicKey(&ec_key, &p_temp_ec_public, (long) temp_ec_public_length * 2 + 1) == NULL) {
-        SEC_LOG_ERROR("o2i_ECPublicKey failed");
+    if (Sec_BEBytesToUint32(eccRawPublicKey->key_len) != SEC_ECC_NISTP256_KEY_LEN) {
+        SEC_LOG_ERROR("Invalid ECC key length");
         return SEC_RESULT_FAILURE;
     }
 
-    *outLength = i2d_EC_PUBKEY(ec_key, NULL);
-    if (outLength <= 0) {
+    SEC_BYTE temp_ec_public[SEC_ECC_NISTP256_KEY_LEN * 2 + 1];
+    temp_ec_public[0] = POINT_CONVERSION_UNCOMPRESSED;
+    memcpy(temp_ec_public + 1, eccRawPublicKey->x, SEC_ECC_NISTP256_KEY_LEN);
+    memcpy(temp_ec_public + 1 + SEC_ECC_NISTP256_KEY_LEN, eccRawPublicKey->y, SEC_ECC_NISTP256_KEY_LEN);
+    const unsigned char* p_temp_ec_public = temp_ec_public;
+    EC_KEY* ec_key = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
+    if (o2i_ECPublicKey(&ec_key, &p_temp_ec_public, (long) sizeof(temp_ec_public)) == NULL) {
+        SEC_LOG_ERROR("o2i_ECPublicKey failed");
+        EC_KEY_free(ec_key);
+        return SEC_RESULT_FAILURE;
+    }
+
+    int der_length = i2d_EC_PUBKEY(ec_key, NULL);
+    if (der_length <= 0) {
         EC_KEY_free(ec_key);
         SEC_LOG_ERROR("i2d_EC_PUBKEY failed");
         return SEC_RESULT_FAILURE;
     }
 
-    *out = malloc(*outLength);
+    *out = malloc(der_length);
     if (*out == NULL) {
         SEC_LOG_ERROR("malloc failed");
         EC_KEY_free(ec_key);
@@ -657,13 +665,14 @@ Sec_Result Pubops_ExtractECCPubToPUBKEYDer(Sec_ECCRawPublicKey* eccRawPublicKey,
     }
 
     unsigned char* p_other_public = *out;
-    *outLength = i2d_EC_PUBKEY(ec_key, &p_other_public);
+    der_length = i2d_EC_PUBKEY(ec_key, &p_other_public);
     EC_KEY_free(ec_key);
-    if (*outLength <= 0) {
+    if (der_length <= 0) {
         SEC_LOG_ERROR("i2d_EC_PUBKEY failed");
         SEC_FREE(*out);
         return SEC_RESULT_FAILURE;
     }
 
+    *outLength = der_length;
     return SEC_RESULT_SUCCESS;
 }

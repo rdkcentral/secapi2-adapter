@@ -1,5 +1,5 @@
 /**
- * Copyright 2020-2025 Comcast Cable Communications Management, LLC
+ * Copyright 2020-2026 Comcast Cable Communications Management, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -1123,6 +1123,9 @@ int SecUtils_ElGamal_Encrypt(EC_KEY* ec_key, SEC_BYTE* input, SEC_SIZE inputSize
 }
 
 EC_KEY* SecUtils_ECCFromPubBinary(Sec_ECCRawPublicKey* binary) {
+    if (Sec_BEBytesToUint32(binary->key_len) != SEC_ECC_NISTP256_KEY_LEN)
+        return NULL;
+
     BN_CTX* ctx = BN_CTX_new();
 
     if (binary->type != SEC_KEYTYPE_ECC_NISTP256_PUBLIC && binary->type != SEC_KEYTYPE_ECC_NISTP256)
