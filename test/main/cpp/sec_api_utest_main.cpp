@@ -1319,6 +1319,16 @@ void runExchangeTests(SuiteCtx* suite) {
         } \
     } while (0)
 
+void runEccKeyTests(SuiteCtx* suite) {
+    RUN_TEST(suite, testKeyExchangeInvalidEccPublicKey(SEC_OBJECTID_USER_BASE))
+    RUN_TEST(suite, testKeyECDHKeyAgreementInvalidEccPublicKey(SEC_OBJECTID_USER_BASE + 1, SEC_OBJECTID_USER_BASE))
+    RUN_TEST(suite, testCertVerifyInvalidEccPublicKey(SEC_OBJECTID_USER_BASE))
+    RUN_TEST(suite, testKeyProvisionInvalidEccPublicKey(SEC_OBJECTID_USER_BASE))
+    RUN_TEST(suite, testKeyProvisionInvalidEccPrivateKey(SEC_OBJECTID_USER_BASE))
+    RUN_TEST(suite, testECCFromPubBinaryInvalidKeyLen())
+    RUN_TEST(suite, testEccPublicKeyInvalidType(SEC_OBJECTID_USER_BASE))
+}
+
 int testIt(int argc, char* argv[]) { // NOLINT
     int nParams = argc - 1;
     std::vector<int64_t> runParams;
@@ -1452,6 +1462,7 @@ int testIt(int argc, char* argv[]) { // NOLINT
     runConcurrentTests(&suite);
 #endif
     runExchangeTests(&suite);
+    runEccKeyTests(&suite);
 
     //todo: fragmented processing
     //todo: add pem containers, raw formats for keys, certs

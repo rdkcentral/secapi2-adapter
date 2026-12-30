@@ -22,6 +22,7 @@
 #include "sec_security_utils.h"
 #include "test_ctx.h"
 #include <cstdlib>
+#include <memory>
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
 #include <openssl/pem.h>
 #endif
@@ -1279,5 +1280,268 @@ Sec_Result testExportProvisionedKey(TestKey key, TestKc kc) {
     }
 
     SecKey_Release(exportedKeyHandle);
+    return SEC_RESULT_SUCCESS;
+}
+
+static const uint32_t INVALID_ECC_KEY_LENGTHS[] = {0, SEC_ECC_NISTP256_KEY_LEN - 1, SEC_ECC_NISTP256_KEY_LEN + 1,
+        SEC_EC_KEY_MAX_LEN, 0x2000000, 0xffffffff};
+
+static Sec_Result GetTestEccPublicKey(Sec_ECCRawPublicKey* pub_key) {
+    std::shared_ptr<EC_KEY> ec_key(TestCreds::asOpenSslEcKey(TESTKEY_EC_PRIV), EC_KEY_free);
+    if (ec_key == nullptr) {
+        SEC_LOG_ERROR("TestCreds::asOpenSslEcKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    return ECCToPubBinary(ec_key.get(), pub_key);
+}
+
+static Sec_ECCRawPublicKey PadEccCoordinates(Sec_ECCRawPublicKey pub_key) {
+    memmove(pub_key.x + 1, pub_key.x, SEC_ECC_NISTP256_KEY_LEN);
+    memmove(pub_key.y + 1, pub_key.y, SEC_ECC_NISTP256_KEY_LEN);
+    pub_key.x[0] = 0;
+    pub_key.y[0] = 0;
+    Sec_Uint32ToBEBytes(SEC_ECC_NISTP256_KEY_LEN + 1, pub_key.key_len);
+    return pub_key;
+}
+
+Sec_Result testKeyExchangeInvalidEccPublicKey(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (GetTestEccPublicKey(&pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("GetTestEccPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECDHParameters ecdh_params;
+    ecdh_params.curve = NISTP256;
+    Sec_KeyExchangeHandle* keyExchangeHandle = nullptr;
+    if (SecKeyExchange_GetInstance(ctx.proc(), SEC_KEYEXCHANGE_ECDH, &ecdh_params, &keyExchangeHandle) !=
+            SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecKeyExchange_GetInstance failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey own_pub_key;
+    if (SecKeyExchange_GenerateKeys(keyExchangeHandle, reinterpret_cast<SEC_BYTE*>(&own_pub_key),
+                sizeof(own_pub_key)) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecKeyExchange_GenerateKeys failed");
+        SecKeyExchange_Release(keyExchangeHandle);
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_Result result = SEC_RESULT_SUCCESS;
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_ECCRawPublicKey bad_key = pub_key;
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        if (SecKeyExchange_ComputeSecret(keyExchangeHandle, reinterpret_cast<SEC_BYTE*>(&bad_key), sizeof(bad_key),
+                    SEC_KEYTYPE_AES_128, id, SEC_STORAGELOC_RAM) == SEC_RESULT_SUCCESS) {
+            SEC_LOG_ERROR("key_len %u was accepted", key_len);
+            result = SEC_RESULT_FAILURE;
+        }
+    }
+
+    Sec_ECCRawPublicKey off_curve_key = pub_key;
+    off_curve_key.y[SEC_ECC_NISTP256_KEY_LEN - 1] ^= 0x01;
+    if (SecKeyExchange_ComputeSecret(keyExchangeHandle, reinterpret_cast<SEC_BYTE*>(&off_curve_key),
+                sizeof(off_curve_key), SEC_KEYTYPE_AES_128, id, SEC_STORAGELOC_RAM) == SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("A point that is not on the curve was accepted");
+        result = SEC_RESULT_FAILURE;
+    }
+
+    SecKeyExchange_Release(keyExchangeHandle);
+    return result;
+}
+
+Sec_Result testKeyECDHKeyAgreementInvalidEccPublicKey(SEC_OBJECTID id_derived, SEC_OBJECTID id_priv) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_KeyHandle* keyHandle = ctx.provisionKey(id_priv, SEC_STORAGELOC_RAM, TESTKEY_EC_PRIV, TESTKC_CONDITIONAL);
+    if (keyHandle == nullptr) {
+        SEC_LOG_ERROR("ctx.provisionKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (GetTestEccPublicKey(&pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("GetTestEccPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::vector<SEC_BYTE> other_info = TestCtx::random(52);
+    Sec_Result result = SEC_RESULT_SUCCESS;
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_ECCRawPublicKey bad_key = pub_key;
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        if (SecKey_ECDHKeyAgreementWithKDF(keyHandle, &bad_key, SEC_KEYTYPE_AES_128, id_derived, SEC_STORAGELOC_RAM,
+                    SEC_KDF_CONCAT, SEC_DIGESTALGORITHM_SHA256, &other_info[0], other_info.size()) ==
+                SEC_RESULT_SUCCESS) {
+            SEC_LOG_ERROR("key_len %u was accepted", key_len);
+            result = SEC_RESULT_FAILURE;
+        }
+    }
+
+    return result;
+}
+
+Sec_Result testCertVerifyInvalidEccPublicKey(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_CertificateHandle* certificateHandle = ctx.provisionCert(id, SEC_STORAGELOC_RAM, TESTCERT_EC);
+    if (certificateHandle == nullptr) {
+        SEC_LOG_ERROR("ctx.provisionCert failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (SecCertificate_ExtractECCPublicKey(certificateHandle, &pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecCertificate_ExtractECCPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey padded_key = PadEccCoordinates(pub_key);
+    if (SecCertificate_VerifyWithRawECCPublicKey(certificateHandle, &padded_key) == SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("The key with padded coordinates was accepted");
+        return SEC_RESULT_FAILURE;
+    }
+
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_ECCRawPublicKey bad_key = pub_key;
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        if (SecCertificate_VerifyWithRawECCPublicKey(certificateHandle, &bad_key) == SEC_RESULT_SUCCESS) {
+            SEC_LOG_ERROR("key_len %u was accepted", key_len);
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+Sec_Result testKeyProvisionInvalidEccPublicKey(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (GetTestEccPublicKey(&pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("GetTestEccPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    std::vector<Sec_ECCRawPublicKey> bad_keys = {PadEccCoordinates(pub_key)};
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        bad_keys.push_back(pub_key);
+        Sec_Uint32ToBEBytes(key_len, bad_keys.back().key_len);
+    }
+
+    for (Sec_ECCRawPublicKey& bad_key : bad_keys) {
+        if (SecKey_Provision(ctx.proc(), id, SEC_STORAGELOC_RAM, SEC_KEYCONTAINER_RAW_ECC_NISTP256_PUBLIC,
+                    reinterpret_cast<SEC_BYTE*>(&bad_key), sizeof(bad_key)) != SEC_RESULT_INVALID_PARAMETERS) {
+            SEC_LOG_ERROR("A key with key_len %u was not rejected", Sec_BEBytesToUint32(bad_key.key_len));
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+Sec_Result testKeyProvisionInvalidEccPrivateKey(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPrivateKey bad_key;
+    memset(&bad_key, 1, sizeof(bad_key));
+    bad_key.type = SEC_KEYTYPE_ECC_NISTP256;
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        if (SecKey_Provision(ctx.proc(), id, SEC_STORAGELOC_RAM, SEC_KEYCONTAINER_RAW_ECC_NISTP256,
+                    reinterpret_cast<SEC_BYTE*>(&bad_key), sizeof(bad_key)) != SEC_RESULT_INVALID_PARAMETERS) {
+            SEC_LOG_ERROR("A key with key_len %u was not rejected", key_len);
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+Sec_Result testECCFromPubBinaryInvalidKeyLen() {
+    Sec_ECCRawPublicKey pub_key;
+    if (GetTestEccPublicKey(&pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("GetTestEccPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey padded_key = PadEccCoordinates(pub_key);
+    EC_KEY* ec_key = SecUtils_ECCFromPubBinary(&padded_key);
+    if (ec_key != nullptr) {
+        SEC_LOG_ERROR("The key with padded coordinates was accepted");
+        EC_KEY_free(ec_key);
+        return SEC_RESULT_FAILURE;
+    }
+
+    for (uint32_t key_len : INVALID_ECC_KEY_LENGTHS) {
+        Sec_ECCRawPublicKey bad_key = pub_key;
+        Sec_Uint32ToBEBytes(key_len, bad_key.key_len);
+        ec_key = SecUtils_ECCFromPubBinary(&bad_key);
+        if (ec_key != nullptr) {
+            SEC_LOG_ERROR("key_len %u was accepted", key_len);
+            EC_KEY_free(ec_key);
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+Sec_Result testEccPublicKeyInvalidType(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_CertificateHandle* certificateHandle = ctx.provisionCert(id, SEC_STORAGELOC_RAM, TESTCERT_EC);
+    if (certificateHandle == nullptr) {
+        SEC_LOG_ERROR("ctx.provisionCert failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_ECCRawPublicKey pub_key;
+    if (SecCertificate_ExtractECCPublicKey(certificateHandle, &pub_key) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecCertificate_ExtractECCPublicKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    pub_key.type = SEC_KEYTYPE_AES_128;
+    if (SecCertificate_VerifyWithRawECCPublicKey(certificateHandle, &pub_key) == SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("A key of the wrong type was accepted");
+        return SEC_RESULT_FAILURE;
+    }
+
+    EC_KEY* ec_key = SecUtils_ECCFromPubBinary(&pub_key);
+    if (ec_key != nullptr) {
+        SEC_LOG_ERROR("A key of the wrong type was accepted");
+        EC_KEY_free(ec_key);
+        return SEC_RESULT_FAILURE;
+    }
+
     return SEC_RESULT_SUCCESS;
 }
