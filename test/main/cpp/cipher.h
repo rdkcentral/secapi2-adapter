@@ -60,6 +60,10 @@ Sec_Result testCipherUpdateIV(SEC_OBJECTID id, TestKey key, TestKc kc, Sec_Stora
 Sec_Result testProcessCtrWithDataShift(SEC_OBJECTID id, TestKey key, TestKc kc, Sec_StorageLoc loc, Sec_CipherMode mode,
         SEC_BOOL inplace);
 
+Sec_Result testFragmentedLengthLimits();
+
+Sec_Result testFragmentedRejectRange(SEC_BOOL query_only);
+
 std::vector<SEC_BYTE> opensslAesEcb(TestKey key, Sec_CipherMode mode, bool padding, SEC_BYTE* iv,
         const std::vector<SEC_BYTE>& input);
 

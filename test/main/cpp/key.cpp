@@ -144,6 +144,129 @@ static Sec_Result macCheck(Sec_ProcessorHandle* processorHandle, Sec_MacAlgorith
     return SEC_RESULT_SUCCESS;
 }
 
+Sec_Result testStoreLengthLimits() {
+    const struct {
+        SEC_SIZE user_header_len;
+        SEC_SIZE data_len;
+        SEC_SIZE expected;
+    } cases[] = {
+            {0, 0, 88}, {0, 15, 88}, {0, 16, 104}, {7, 17, 111},
+            {0, 0xffffffaf, 0xfffffff8}, {0xffffffa7, 0, UINT32_MAX},
+            {0, 0xffffffb0, 0}, {0, 0xfffffff0, 0}, {0, UINT32_MAX, 0},
+            {0xffffffa9, 0, 0}, {0xfffffff0, 16, 0}, {UINT32_MAX, 0, 0}};
+    Sec_Result result = SEC_RESULT_SUCCESS;
+    for (const auto& entry : cases) {
+        if (SecStore_CalculateRequiredStoreLen(entry.user_header_len, entry.data_len) != entry.expected) {
+            SEC_LOG_ERROR("Unexpected required length for header %u, data %u", entry.user_header_len, entry.data_len);
+            result = SEC_RESULT_FAILURE;
+        }
+
+        if (entry.user_header_len <= UINT32_MAX - sizeof(SecStore_Header)) {
+            SecStore_Header header = {};
+            Sec_Uint32ToBEBytes(sizeof(header) + entry.user_header_len, header.header_len);
+            Sec_Uint32ToBEBytes(entry.data_len, header.data_len);
+            if (SecStore_GetStoreLen(&header) != entry.expected) {
+                SEC_LOG_ERROR("Unexpected stored length for header %u, data %u", entry.user_header_len, entry.data_len);
+                result = SEC_RESULT_FAILURE;
+            }
+        }
+    }
+
+    SecStore_Header header = {};
+    Sec_Uint32ToBEBytes(sizeof(header) - 1, header.header_len);
+    if (SecStore_GetStoreLen(&header) != 0) {
+        SEC_LOG_ERROR("Short header length accepted");
+        result = SEC_RESULT_FAILURE;
+    }
+
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS)
+        return SEC_RESULT_FAILURE;
+
+    for (SEC_SIZE data_len : {0, 1, 15, 16, 17}) {
+        for (SEC_BOOL encrypt : {SEC_FALSE, SEC_TRUE}) {
+            for (SEC_BOOL mac : {SEC_FALSE, SEC_TRUE}) {
+                SEC_BYTE user_header[] = {1, 2, 3};
+                std::vector<SEC_BYTE> data(data_len + 1, 0x42);
+                std::vector<SEC_BYTE> store(data_len < 16 ? 91 : 107);
+                SEC_BYTE extracted_header[sizeof(user_header)] = {};
+                std::vector<SEC_BYTE> extracted(data_len + 1, 0xa5);
+                if (SecStore_StoreData(ctx.proc(), encrypt, mac, nullptr, user_header, sizeof(user_header),
+                            data.data(), data_len, store.data(), store.size()) != SEC_RESULT_SUCCESS ||
+                        SecStore_GetStoreLen(store.data()) != store.size() ||
+                        SecStore_RetrieveData(ctx.proc(), mac, extracted_header, sizeof(extracted_header),
+                                extracted.data(), data_len, store.data(), store.size()) != SEC_RESULT_SUCCESS ||
+                        memcmp(user_header, extracted_header, sizeof(user_header)) != 0 ||
+                        memcmp(data.data(), extracted.data(), data_len) != 0 || extracted[data_len] != 0xa5) {
+                    SEC_LOG_ERROR("Store round trip failed for data length %u", data_len);
+                    return SEC_RESULT_FAILURE;
+                }
+            }
+        }
+    }
+
+    return result;
+}
+
+Sec_Result testStoreRejectReadLengths(SEC_SIZE header_len, SEC_SIZE data_len) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS)
+        return SEC_RESULT_FAILURE;
+
+    std::vector<SEC_BYTE> store(96, 0x0f);
+    auto* header = reinterpret_cast<SecStore_Header*>(store.data());
+    memset(header, 0, sizeof(*header));
+    memcpy(header->store_magic, SEC_STORE_MAGIC, sizeof(header->store_magic));
+    Sec_Uint32ToBEBytes(header_len, header->header_len);
+    Sec_Uint32ToBEBytes(data_len, header->data_len);
+    std::vector<SEC_BYTE> output(32, 0xa5);
+    const auto original = output;
+    if (SecStore_RetrieveData(ctx.proc(), SEC_FALSE, nullptr, 0, output.data(), output.size(), store.data(),
+                store.size()) != SEC_RESULT_FAILURE || output != original) {
+        SEC_LOG_ERROR("Invalid store lengths accepted or output changed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    for (SEC_SIZE store_len : {0, 23, 24, 71, 87}) {
+        std::vector<SEC_BYTE> truncated(store_len);
+        if (store_len >= sizeof(SecStore_Header)) {
+            auto* truncated_header = reinterpret_cast<SecStore_Header*>(truncated.data());
+            memcpy(truncated_header->store_magic, SEC_STORE_MAGIC, sizeof(truncated_header->store_magic));
+            Sec_Uint32ToBEBytes(sizeof(SecStore_Header), truncated_header->header_len);
+        }
+        if (SecStore_RetrieveData(ctx.proc(), SEC_FALSE, nullptr, 0, output.data(), output.size(), truncated.data(),
+                    store_len) != SEC_RESULT_FAILURE || output != original) {
+            SEC_LOG_ERROR("Truncated store accepted or output changed");
+            return SEC_RESULT_FAILURE;
+        }
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
+Sec_Result testStoreRejectWriteLengths(SEC_SIZE user_header_len, SEC_SIZE data_len) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS)
+        return SEC_RESULT_FAILURE;
+
+    SEC_BYTE input[16] = {};
+    std::vector<SEC_BYTE> store(96, 0xa5);
+    const auto original = store;
+    if (SecStore_StoreData(ctx.proc(), SEC_FALSE, SEC_FALSE, nullptr, input, user_header_len, input, data_len,
+                store.data(), store.size()) != SEC_RESULT_FAILURE || store != original) {
+        SEC_LOG_ERROR("Invalid write lengths accepted or output changed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    if (SecStore_StoreData(ctx.proc(), SEC_FALSE, SEC_FALSE, nullptr, input, 0, input, 16, store.data(),
+                store.size()) != SEC_RESULT_FAILURE || store != original) {
+        SEC_LOG_ERROR("Small store buffer accepted or output changed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
 Sec_Result testStore(SEC_BOOL encrypt, SEC_BOOL mac) {
     TestCtx ctx;
 

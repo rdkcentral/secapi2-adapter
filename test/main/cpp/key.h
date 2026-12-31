@@ -20,7 +20,14 @@
 #define KEY_H
 
 #include "sec_security.h"
+#include "sec_security_store.h"
 #include "test_creds.h"
+
+Sec_Result testStoreLengthLimits();
+
+Sec_Result testStoreRejectReadLengths(SEC_SIZE header_len, SEC_SIZE data_len);
+
+Sec_Result testStoreRejectWriteLengths(SEC_SIZE user_header_len, SEC_SIZE data_len);
 
 Sec_Result testStore(SEC_BOOL encrypt, SEC_BOOL mac);
 

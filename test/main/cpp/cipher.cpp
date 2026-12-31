@@ -362,6 +362,101 @@ std::vector<SEC_BYTE> cipherOpenSSL(TestKey key, Sec_CipherAlgorithm alg, Sec_Ci
     return {};
 }
 
+Sec_Result testFragmentedLengthLimits() {
+    const struct {
+        SEC_SIZE offset;
+        SEC_SIZE size;
+        Sec_Result expected;
+    } cases[] = {
+            {0xfffffff0, 16, SEC_RESULT_INVALID_INPUT_SIZE},
+            {0xfffffff0, 32, SEC_RESULT_INVALID_INPUT_SIZE},
+            {16, 0xfffffff0, SEC_RESULT_INVALID_INPUT_SIZE},
+            {17, 16, SEC_RESULT_INVALID_INPUT_SIZE},
+            {33, 0, SEC_RESULT_INVALID_INPUT_SIZE},
+            {0, 16, SEC_RESULT_SUCCESS},
+            {16, 16, SEC_RESULT_SUCCESS},
+            {32, 0, SEC_RESULT_SUCCESS}};
+    Sec_Result result = SEC_RESULT_SUCCESS;
+    for (const auto& entry : cases) {
+        SEC_SIZE needed = UINT32_MAX;
+        if (SecCipher_GetRequiredOutputSizeFragmented(SEC_CIPHERALGORITHM_AES_ECB_NO_PADDING,
+                    SEC_CIPHERMODE_ENCRYPT, SEC_KEYTYPE_AES_128, 64, &needed, SEC_TRUE, entry.offset, entry.size,
+                    32) != entry.expected || needed != (entry.expected == SEC_RESULT_SUCCESS ? 64u : 0u)) {
+            SEC_LOG_ERROR("Unexpected fragment result for offset %u, size %u", entry.offset, entry.size);
+            result = SEC_RESULT_FAILURE;
+        }
+    }
+
+    return result;
+}
+
+Sec_Result testFragmentedRejectRange(SEC_BOOL query_only) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS)
+        return SEC_RESULT_FAILURE;
+
+    Sec_KeyHandle* key = ctx.provisionKey(SEC_OBJECTID_USER_BASE, SEC_STORAGELOC_RAM, TESTKEY_AES128, TESTKC_RAW);
+    if (key == nullptr)
+        return SEC_RESULT_FAILURE;
+
+    Sec_CipherHandle* cipher = ctx.acquireCipher(SEC_CIPHERALGORITHM_AES_ECB_NO_PADDING, SEC_CIPHERMODE_ENCRYPT,
+            key, nullptr);
+    if (cipher == nullptr)
+        return SEC_RESULT_FAILURE;
+
+    std::vector<SEC_BYTE> input(64, 0x42);
+    std::vector<SEC_BYTE> output(64, 0xa5);
+    const auto original = output;
+    SEC_SIZE written = UINT32_MAX;
+    if (SecCipher_ProcessFragmented(cipher, input.data(), input.size(), SEC_TRUE,
+                query_only ? nullptr : output.data(), output.size(), &written, 0xfffffff0, 16, 32) !=
+                    SEC_RESULT_FAILURE || written != 0 || output != original) {
+        SEC_LOG_ERROR("Invalid fragment range accepted or output changed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    if (SecCipher_ProcessFragmented(cipher, input.data(), input.size(), SEC_TRUE, output.data(), output.size() - 1,
+                &written, 16, 16, 32) != SEC_RESULT_INVALID_INPUT_SIZE || written != 0 || output != original) {
+        SEC_LOG_ERROR("Small fragment output accepted or output changed");
+        return SEC_RESULT_FAILURE;
+    }
+    ctx.releaseCipher(cipher);
+
+    for (size_t i = 0; i < input.size(); ++i)
+        input[i] = static_cast<SEC_BYTE>(i);
+
+    auto expected = input;
+    for (size_t offset : {16, 48}) {
+        std::vector<SEC_BYTE> fragment(input.begin() + offset, input.begin() + offset + 16);
+        auto encrypted = opensslAesEcb(TESTKEY_AES128, SEC_CIPHERMODE_ENCRYPT, false, nullptr, fragment);
+        if (encrypted.size() != fragment.size())
+            return SEC_RESULT_FAILURE;
+
+        memcpy(expected.data() + offset, encrypted.data(), encrypted.size());
+    }
+    expected.push_back(0xa5);
+
+    for (SEC_BOOL inplace : {SEC_FALSE, SEC_TRUE}) {
+        cipher = ctx.acquireCipher(SEC_CIPHERALGORITHM_AES_ECB_NO_PADDING, SEC_CIPHERMODE_ENCRYPT, key, nullptr);
+        if (cipher == nullptr)
+            return SEC_RESULT_FAILURE;
+
+        output = inplace ? input : original;
+        output.push_back(0xa5);
+        if (SecCipher_ProcessFragmented(cipher, input.data(), input.size(), SEC_TRUE, nullptr, 0, &written,
+                    16, 16, 32) != SEC_RESULT_SUCCESS || written != input.size() ||
+                SecCipher_ProcessFragmented(cipher, inplace ? output.data() : input.data(), input.size(), SEC_TRUE,
+                        output.data(), input.size(), &written, 16, 16, 32) != SEC_RESULT_SUCCESS ||
+                written != input.size() || output != expected) {
+            SEC_LOG_ERROR("Valid fragmented processing failed");
+            return SEC_RESULT_FAILURE;
+        }
+        ctx.releaseCipher(cipher);
+    }
+
+    return SEC_RESULT_SUCCESS;
+}
+
 std::vector<SEC_BYTE> cipherSecApi(TestCtx* ctx, Sec_KeyHandle* keyHandle, Sec_CipherAlgorithm alg,
         Sec_CipherMode mode, const std::vector<SEC_BYTE>& iv, const std::vector<SEC_BYTE>& input,
         const std::vector<SEC_SIZE>& inputSizes, SEC_BOOL inplace) {
