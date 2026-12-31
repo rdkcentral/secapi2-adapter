@@ -33,4 +33,6 @@ Sec_Result testCertVerify(SEC_OBJECTID id_cert, TestCert cert, SEC_OBJECTID id_k
 Sec_Result testCertSignWithPkcs7(SEC_OBJECTID id_cert, TestCert cert, SEC_OBJECTID id_key, TestKey key,
         Sec_StorageLoc loc);
 
+Sec_Result testCertProvisionRejected(SEC_OBJECTID id, TestCert cert, Sec_StorageLoc loc);
+
 #endif // CERT_H

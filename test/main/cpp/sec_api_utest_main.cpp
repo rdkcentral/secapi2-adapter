@@ -85,6 +85,8 @@ void runCertTests(SuiteCtx* suite) { // NOLINT
     CERT_TESTS(suite, TESTCERT_EC, TESTKEY_EC_PUB);
     RUN_TEST(suite, testCertSignWithPkcs7(SEC_OBJECTID_USER_BASE, TESTCERT_RSA2048, SEC_OBJECTID_USER_BASE + 1,
                             TESTKEY_RSA2048_SGN_PRIV, SEC_STORAGELOC_RAM_SOFT_WRAPPED))
+    RUN_TEST(suite, testCertProvisionRejected(SEC_OBJECTID_USER_BASE, TESTCERT_RSA3072_OVERSIZED, SEC_STORAGELOC_RAM))
+    RUN_TEST(suite, testCertProvisionRejected(SEC_OBJECTID_USER_BASE, TESTCERT_RSA4096_OVERSIZED, SEC_STORAGELOC_RAM))
 }
 
 #define KEY_EXPORT_TESTS(suite, contentKey, encryptionKey, encKc, macKey, version, alg) \
@@ -398,6 +400,7 @@ void runKeyTests(SuiteCtx* suite) { // NOLINT
     }
 
     RUN_TEST(suite, testKeyProvision(SEC_OBJECTID_USER_BASE, TESTKEY_RSA2048_SGN_PUB, TESTKC_RAW, SEC_STORAGELOC_RAM))
+    RUN_TEST(suite, testKeyRsa3072PublicNotSupported(SEC_OBJECTID_USER_BASE))
     RUN_TEST(suite, testKeyGetKeyInfo(SEC_OBJECTID_USER_BASE, TESTKEY_RSA2048_SGN_PUB, TESTKC_RAW, SEC_STORAGELOC_RAM))
     RUN_TEST(suite,
             testKeyExtractPublicKey(SEC_OBJECTID_USER_BASE, TESTKEY_RSA2048_SGN_PUB, TESTKC_RAW, SEC_STORAGELOC_RAM))

@@ -1281,3 +1281,84 @@ Sec_Result testExportProvisionedKey(TestKey key, TestKc kc) {
     SecKey_Release(exportedKeyHandle);
     return SEC_RESULT_SUCCESS;
 }
+
+// RSA-3072 does not fit in Sec_RSARawPublicKey, so public key extraction and PSS verification must fail without
+// writing past the buffers.
+Sec_Result testKeyRsa3072PublicNotSupported(SEC_OBJECTID id) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    BIGNUM* e = BN_new();
+    RSA* rsa = RSA_new();
+    if (e == nullptr || rsa == nullptr || BN_set_word(e, RSA_F4) != 1 ||
+            RSA_generate_key_ex(rsa, 3072, e, nullptr) != 1) {
+        SEC_LOG_ERROR("RSA key generation failed");
+        BN_free(e);
+        RSA_free(rsa);
+        return SEC_RESULT_FAILURE;
+    }
+
+    BN_free(e);
+    int derLen = i2d_RSA_PUBKEY(rsa, nullptr);
+    std::vector<SEC_BYTE> der(derLen > 0 ? derLen : 0);
+    unsigned char* p = der.data();
+    bool derOk = derLen > 0 && i2d_RSA_PUBKEY(rsa, &p) == derLen;
+    int privDerLen = i2d_RSAPrivateKey(rsa, nullptr);
+    std::vector<SEC_BYTE> privDer(privDerLen > 0 ? privDerLen : 0);
+    p = privDer.data();
+    derOk = derOk && privDerLen > 0 && i2d_RSAPrivateKey(rsa, &p) == privDerLen;
+    RSA_free(rsa);
+    if (!derOk) {
+        SEC_LOG_ERROR("RSA DER encoding failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_KeyHandle* keyHandle = ctx.provisionKey(id, SEC_STORAGELOC_RAM, der.data(), der.size(),
+            SEC_KEYCONTAINER_DER_RSA_3072_PUBLIC);
+    if (keyHandle == nullptr) {
+        SEC_LOG_ERROR("ctx.provisionKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    Sec_KeyHandle* privKeyHandle = ctx.provisionKey(id + 1, SEC_STORAGELOC_RAM, privDer.data(), privDer.size(),
+            SEC_KEYCONTAINER_DER_RSA_3072);
+    if (privKeyHandle == nullptr) {
+        SEC_LOG_ERROR("ctx.provisionKey failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    constexpr SEC_BYTE fill = 0xA5;
+    for (Sec_KeyHandle* handle : {keyHandle, privKeyHandle}) {
+        struct {
+            Sec_RSARawPublicKey key;
+            SEC_BYTE guard[512];
+        } guarded;
+        memset(&guarded, fill, sizeof(guarded));
+        if (SecKey_ExtractRSAPublicKey(handle, &guarded.key) != SEC_RESULT_FAILURE) {
+            SEC_LOG_ERROR("SecKey_ExtractRSAPublicKey was supposed to fail");
+            return SEC_RESULT_FAILURE;
+        }
+
+        for (size_t i = 0; i < sizeof(guarded); i++) {
+            if (reinterpret_cast<SEC_BYTE*>(&guarded)[i] != fill) {
+                SEC_LOG_ERROR("SecKey_ExtractRSAPublicKey wrote to the output buffer");
+                return SEC_RESULT_FAILURE;
+            }
+        }
+    }
+
+    // The signature is all zeros. The verification must fail without overflowing the internal buffer.
+    std::vector<SEC_BYTE> input(32, 0x01);
+    std::vector<SEC_BYTE> signature(384, 0);
+    SEC_SIZE signatureSize = signature.size();
+    if (SecSignature_SingleInput(ctx.proc(), SEC_SIGNATUREALGORITHM_RSA_SHA256_PSS, SEC_SIGNATUREMODE_VERIFY, keyHandle,
+                input.data(), input.size(), signature.data(), &signatureSize) != SEC_RESULT_FAILURE) {
+        SEC_LOG_ERROR("SecSignature_SingleInput was supposed to fail");
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}

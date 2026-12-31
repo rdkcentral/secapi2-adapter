@@ -818,16 +818,14 @@ Sec_Result SecUtils_WrapSymmetric(Sec_ProcessorHandle* processorHandle, SEC_OBJE
 }
 
 Sec_Result SecUtils_BigNumToBuffer(const BIGNUM* bignum, SEC_BYTE* buffer, SEC_SIZE buffer_len) {
-    SEC_SIZE num_bytes;
-
-    memset(buffer, 0, buffer_len);
-    num_bytes = BN_num_bytes(bignum);
+    SEC_SIZE num_bytes = BN_num_bytes(bignum);
 
     if (num_bytes > buffer_len) {
         SEC_LOG_ERROR("Buffer not large enough.  needed: %d, actual: %d", num_bytes, buffer_len);
         return SEC_RESULT_FAILURE;
     }
 
+    memset(buffer, 0, buffer_len);
     BN_bn2bin(bignum, buffer + buffer_len - num_bytes);
     return SEC_RESULT_SUCCESS;
 }
