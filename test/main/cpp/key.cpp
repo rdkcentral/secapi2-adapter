@@ -1350,10 +1350,16 @@ Sec_Result testKeyRsa3072PublicNotSupported(SEC_OBJECTID id) {
         }
     }
 
-    // The signature is all zeros. The verification must fail without overflowing the internal buffer.
+    // A valid signature must still be rejected because the public key exceeds the internal buffer.
     std::vector<SEC_BYTE> input(32, 0x01);
     std::vector<SEC_BYTE> signature(384, 0);
     SEC_SIZE signatureSize = signature.size();
+    if (SecSignature_SingleInput(ctx.proc(), SEC_SIGNATUREALGORITHM_RSA_SHA256_PSS, SEC_SIGNATUREMODE_SIGN, privKeyHandle,
+                input.data(), input.size(), signature.data(), &signatureSize) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecSignature_SingleInput signing failed");
+        return SEC_RESULT_FAILURE;
+    }
+
     if (SecSignature_SingleInput(ctx.proc(), SEC_SIGNATUREALGORITHM_RSA_SHA256_PSS, SEC_SIGNATUREMODE_VERIFY, keyHandle,
                 input.data(), input.size(), signature.data(), &signatureSize) != SEC_RESULT_FAILURE) {
         SEC_LOG_ERROR("SecSignature_SingleInput was supposed to fail");
