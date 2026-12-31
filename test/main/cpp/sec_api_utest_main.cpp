@@ -1272,6 +1272,9 @@ void runExchangeTests(SuiteCtx* suite) {
     RUN_TEST(suite, testStoreRejectWriteLengths(0, 0xfffffff0))
     RUN_TEST(suite, testStoreRejectWriteLengths(0, 0xffffffb0))
     RUN_TEST(suite, testStoreRejectWriteLengths(0xfffffff0, 16))
+    RUN_TEST(suite, testFragmentedLengthLimits())
+    RUN_TEST(suite, testFragmentedRejectRange(SEC_TRUE))
+    RUN_TEST(suite, testFragmentedRejectRange(SEC_FALSE))
 }
 
 #define RSA_SIGNATURE_TESTS(suite, pub, priv, kc, keySize) \

@@ -797,7 +797,7 @@ Sec_Result SecCipher_GetRequiredOutputSizeFragmented(Sec_CipherAlgorithm alg, Se
         return SEC_RESULT_INVALID_INPUT_SIZE;
     }
 
-    if ((fragmentOffset + fragmentSize) > fragmentPeriod) {
+    if (fragmentOffset > fragmentPeriod || fragmentSize > fragmentPeriod - fragmentOffset) {
         SEC_LOG_ERROR("Invalid fragment parameters");
         return SEC_RESULT_INVALID_INPUT_SIZE;
     }
