@@ -381,8 +381,20 @@ Sec_Result Pubops_ExtractECCPubFromX509Der(SEC_BYTE* cert, SEC_SIZE cert_len, Se
     pub->type = key_type;
 
     Sec_Uint32ToBEBytes(SecKey_GetKeyLenForKeyType(key_type), pub->key_len);
-    SecUtils_BigNumToBuffer(x, pub->x, Sec_BEBytesToUint32(pub->key_len));
-    SecUtils_BigNumToBuffer(y, pub->y, Sec_BEBytesToUint32(pub->key_len));
+    if (SecUtils_BigNumToBuffer(x, pub->x, Sec_BEBytesToUint32(pub->key_len)) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(y, pub->y, Sec_BEBytesToUint32(pub->key_len)) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecUtils_BigNumToBuffer failed");
+        if (x != NULL)
+            BN_clear_free(x);
+
+        if (y != NULL)
+            BN_clear_free(y);
+
+        SEC_X509_FREE(x509);
+        SEC_EVPPKEY_FREE(evp_key);
+        SEC_ECC_FREE(ec_key);
+        return result;
+    }
 
     if (x != NULL)
         BN_clear_free(x);
@@ -495,8 +507,18 @@ Sec_Result Pubops_ExtractECCPubFromPUBKEYDer(SEC_BYTE* cert, SEC_SIZE cert_len, 
     pub->type = key_type;
 
     Sec_Uint32ToBEBytes(SecKey_GetKeyLenForKeyType(key_type), pub->key_len);
-    SecUtils_BigNumToBuffer(x, pub->x, Sec_BEBytesToUint32(pub->key_len));
-    SecUtils_BigNumToBuffer(y, pub->y, Sec_BEBytesToUint32(pub->key_len));
+    if (SecUtils_BigNumToBuffer(x, pub->x, Sec_BEBytesToUint32(pub->key_len)) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(y, pub->y, Sec_BEBytesToUint32(pub->key_len)) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecUtils_BigNumToBuffer failed");
+        if (x != NULL)
+            BN_clear_free(x);
+
+        if (y != NULL)
+            BN_clear_free(y);
+
+        SEC_ECC_FREE(ec_key);
+        return result;
+    }
 
     if (x != NULL)
         BN_clear_free(x);

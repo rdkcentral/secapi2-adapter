@@ -522,8 +522,13 @@ Sec_Result SecUtils_ECCToPubBinary(EC_KEY* ec_key, Sec_ECCRawPublicKey* binary) 
 
     binary->type = SEC_KEYTYPE_ECC_NISTP256_PUBLIC;
     Sec_Uint32ToBEBytes(SecKey_GetKeyLenForKeyType(binary->type), binary->key_len);
-    SecUtils_BigNumToBuffer(x, binary->x, Sec_BEBytesToUint32(binary->key_len));
-    SecUtils_BigNumToBuffer(y, binary->y, Sec_BEBytesToUint32(binary->key_len));
+    if (SecUtils_BigNumToBuffer(x, binary->x, Sec_BEBytesToUint32(binary->key_len)) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(y, binary->y, Sec_BEBytesToUint32(binary->key_len)) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecUtils_ECCToPubBinary: SecUtils_BigNumToBuffer failed");
+        BN_free(y);
+        BN_free(x);
+        return SEC_RESULT_FAILURE;
+    }
 
     BN_free(y);
     BN_free(x);
@@ -694,10 +699,15 @@ Sec_Result SecUtils_ECCToPrivBinary(EC_KEY* ec_key, Sec_ECCRawPrivateKey* binary
 
     binary->type = SEC_KEYTYPE_ECC_NISTP256;
     Sec_Uint32ToBEBytes(SecKey_GetKeyLenForKeyType(keyType), binary->key_len);
-    SecUtils_BigNumToBuffer((BIGNUM*) EC_KEY_get0_private_key(ec_key), binary->prv,
-            Sec_BEBytesToUint32(binary->key_len));
-    SecUtils_BigNumToBuffer(x, binary->x, Sec_BEBytesToUint32(binary->key_len));
-    SecUtils_BigNumToBuffer(y, binary->y, Sec_BEBytesToUint32(binary->key_len));
+    if (SecUtils_BigNumToBuffer((BIGNUM*) EC_KEY_get0_private_key(ec_key), binary->prv,
+                Sec_BEBytesToUint32(binary->key_len)) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(x, binary->x, Sec_BEBytesToUint32(binary->key_len)) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(y, binary->y, Sec_BEBytesToUint32(binary->key_len)) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecUtils_ECCToPrivBinary: SecUtils_BigNumToBuffer failed");
+        BN_free(y);
+        BN_free(x);
+        return SEC_RESULT_FAILURE;
+    }
 
     BN_free(y);
     BN_free(x);
