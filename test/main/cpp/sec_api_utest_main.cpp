@@ -1264,6 +1264,14 @@ void runExchangeTests(SuiteCtx* suite) {
     RUN_TEST(suite, testKeyExchangeECDH(SEC_OBJECTID_USER_BASE, SEC_STORAGELOC_RAM, SEC_KEYTYPE_HMAC_128, SEC_FALSE))
     RUN_TEST(suite, testKeyExchangeECDH(SEC_OBJECTID_USER_BASE, SEC_STORAGELOC_RAM, SEC_KEYTYPE_HMAC_160, SEC_TRUE))
     RUN_TEST(suite, testKeyExchangeECDH(SEC_OBJECTID_USER_BASE, SEC_STORAGELOC_RAM, SEC_KEYTYPE_HMAC_160, SEC_FALSE))
+    RUN_TEST(suite, testStoreLengthLimits())
+    RUN_TEST(suite, testStoreRejectReadLengths(sizeof(SecStore_Header), 0xfffffff0))
+    RUN_TEST(suite, testStoreRejectReadLengths(sizeof(SecStore_Header), UINT32_MAX))
+    RUN_TEST(suite, testStoreRejectReadLengths(0xfffffff0, 16))
+    RUN_TEST(suite, testStoreRejectReadLengths(sizeof(SecStore_Header) - 1, 1))
+    RUN_TEST(suite, testStoreRejectWriteLengths(0, 0xfffffff0))
+    RUN_TEST(suite, testStoreRejectWriteLengths(0, 0xffffffb0))
+    RUN_TEST(suite, testStoreRejectWriteLengths(0xfffffff0, 16))
 }
 
 #define RSA_SIGNATURE_TESTS(suite, pub, priv, kc, keySize) \

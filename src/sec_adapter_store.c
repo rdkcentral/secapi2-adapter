@@ -75,8 +75,8 @@ Sec_Result SecStore_GenerateLadderInputs(Sec_ProcessorHandle* processorHandle, c
     return SEC_RESULT_SUCCESS;
 }
 
-static SEC_SIZE SecStore_CalculatePaddedDataLen(SEC_SIZE dataLen) {
-    return dataLen + SEC_AES_BLOCK_SIZE - (dataLen % SEC_AES_BLOCK_SIZE);
+static uint64_t SecStore_CalculatePaddedDataLen(SEC_SIZE dataLen) {
+    return (uint64_t) dataLen + SEC_AES_BLOCK_SIZE - (dataLen % SEC_AES_BLOCK_SIZE);
 }
 
 SecStore_Header* SecStore_GetHeader(void* store) {
@@ -99,13 +99,16 @@ static SEC_SIZE SecStore_GetPaddedDataLen(void* store) {
     return SecStore_CalculatePaddedDataLen(SecStore_GetDataLen(store));
 }
 
-static SEC_SIZE SecStore_CalculateStoreLen(SEC_SIZE header_len, SEC_SIZE data_len) {
-    return header_len + SecStore_CalculatePaddedDataLen(data_len) + SEC_STORE_MAC_LEN + SEC_STORE_IV_LEN;
+static SEC_SIZE SecStore_CalculateStoreLen(uint64_t header_len, SEC_SIZE data_len) {
+    uint64_t store_len = header_len + SecStore_CalculatePaddedDataLen(data_len) + SEC_STORE_MAC_LEN + SEC_STORE_IV_LEN;
+    if (header_len < sizeof(SecStore_Header) || store_len > UINT32_MAX)
+        return 0;
+
+    return (SEC_SIZE) store_len;
 }
 
 SEC_SIZE SecStore_CalculateRequiredStoreLen(SEC_SIZE user_header_len, SEC_SIZE data_len) {
-    return sizeof(SecStore_Header) + user_header_len + SecStore_CalculatePaddedDataLen(data_len) + SEC_STORE_MAC_LEN +
-           SEC_STORE_IV_LEN;
+    return SecStore_CalculateStoreLen((uint64_t) sizeof(SecStore_Header) + user_header_len, data_len);
 }
 
 SEC_SIZE SecStore_GetStoreLen(void* store) {
@@ -163,7 +166,7 @@ static Sec_Result SecStore_Encrypt(Sec_ProcessorHandle* processorHandle, SEC_OBJ
         return SEC_RESULT_FAILURE;
     }
 
-    if (storeLen < sizeof(SecStore_Header) || storeLen < SecStore_GetStoreLen(store)) {
+    if (storeLen < sizeof(SecStore_Header) || SecStore_GetStoreLen(store) == 0 || storeLen < SecStore_GetStoreLen(store)) {
         SEC_LOG_ERROR("Invalid store length: %d", storeLen);
         return SEC_RESULT_FAILURE;
     }
@@ -206,7 +209,7 @@ static Sec_Result SecStore_Decrypt(Sec_ProcessorHandle* processorHandle, SEC_OBJ
         return SEC_RESULT_FAILURE;
     }
 
-    if (storeLen < sizeof(SecStore_Header) || storeLen < SecStore_GetStoreLen(store)) {
+    if (storeLen < sizeof(SecStore_Header) || SecStore_GetStoreLen(store) == 0 || storeLen < SecStore_GetStoreLen(store)) {
         SEC_LOG_ERROR("Invalid store length: %d", storeLen);
         return SEC_RESULT_FAILURE;
     }
@@ -273,7 +276,7 @@ Sec_Result SecStore_RetrieveDataWithKey(Sec_ProcessorHandle* processorHandle, SE
             break;
         }
 
-        if (storeLen < SecStore_GetStoreLen(store)) {
+        if (SecStore_GetStoreLen(store) == 0 || storeLen < SecStore_GetStoreLen(store)) {
             SEC_LOG_ERROR("Invalid store length: %d", storeLen);
             break;
         }
@@ -388,7 +391,8 @@ Sec_Result SecStore_StoreDataWithKey(Sec_ProcessorHandle* processorHandle, SEC_O
         return SEC_RESULT_FAILURE;
     }
 
-    if (storeLen < SecStore_CalculateStoreLen(sizeof(SecStore_Header) + user_header_len, data_len)) {
+    SEC_SIZE required_len = SecStore_CalculateRequiredStoreLen(user_header_len, data_len);
+    if (required_len == 0 || storeLen < required_len) {
         SEC_LOG_ERROR("Invalid store length: %d", storeLen);
         return SEC_RESULT_FAILURE;
     }
