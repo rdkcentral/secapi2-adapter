@@ -19,16 +19,14 @@
 #include "sec_adapter_pubops.h"
 
 static Sec_Result SecUtils_BigNumToBuffer(const BIGNUM* bignum, SEC_BYTE* buffer, SEC_SIZE buffer_len) {
-    SEC_SIZE num_bytes;
-
-    memset(buffer, 0, buffer_len);
-    num_bytes = BN_num_bytes(bignum);
+    SEC_SIZE num_bytes = BN_num_bytes(bignum);
 
     if (num_bytes > buffer_len) {
         SEC_LOG_ERROR("Buffer not large enough.  needed: %d, actual: %d", num_bytes, buffer_len);
         return SEC_RESULT_FAILURE;
     }
 
+    memset(buffer, 0, buffer_len);
     BN_bn2bin(bignum, buffer + buffer_len - num_bytes);
 
     return SEC_RESULT_SUCCESS;
@@ -307,14 +305,29 @@ Sec_Result Pubops_ExtractRSAPubFromX509Der(SEC_BYTE* cert, SEC_SIZE cert_len, Se
         return result;
     }
 
-    Sec_Uint32ToBEBytes(RSA_size(rsa), pub->modulus_len_be);
+    int modulus_len = RSA_size(rsa);
+    if (modulus_len <= 0 || (size_t) modulus_len > sizeof(pub->n)) {
+        SEC_LOG_ERROR("Unsupported RSA modulus size: %d", modulus_len);
+        SEC_X509_FREE(x509);
+        SEC_EVPPKEY_FREE(evp_key);
+        SEC_RSA_FREE(rsa);
+        return result;
+    }
+
+    Sec_Uint32ToBEBytes(modulus_len, pub->modulus_len_be);
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
-    SecUtils_BigNumToBuffer(rsa->n, pub->n, Sec_BEBytesToUint32(pub->modulus_len_be));
-    SecUtils_BigNumToBuffer(rsa->e, pub->e, 4);
+    if (SecUtils_BigNumToBuffer(rsa->n, pub->n, modulus_len) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(rsa->e, pub->e, 4) != SEC_RESULT_SUCCESS) {
 #else
-    SecUtils_BigNumToBuffer(RSA_get0_n(rsa), pub->n, Sec_BEBytesToUint32(pub->modulus_len_be));
-    SecUtils_BigNumToBuffer(RSA_get0_e(rsa), pub->e, 4);
+    if (SecUtils_BigNumToBuffer(RSA_get0_n(rsa), pub->n, modulus_len) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(RSA_get0_e(rsa), pub->e, 4) != SEC_RESULT_SUCCESS) {
 #endif
+        SEC_LOG_ERROR("SecUtils_BigNumToBuffer failed");
+        SEC_X509_FREE(x509);
+        SEC_EVPPKEY_FREE(evp_key);
+        SEC_RSA_FREE(rsa);
+        return result;
+    }
 
     SEC_X509_FREE(x509);
     SEC_EVPPKEY_FREE(evp_key);
@@ -368,8 +381,20 @@ Sec_Result Pubops_ExtractECCPubFromX509Der(SEC_BYTE* cert, SEC_SIZE cert_len, Se
     pub->type = key_type;
 
     Sec_Uint32ToBEBytes(SecKey_GetKeyLenForKeyType(key_type), pub->key_len);
-    SecUtils_BigNumToBuffer(x, pub->x, Sec_BEBytesToUint32(pub->key_len));
-    SecUtils_BigNumToBuffer(y, pub->y, Sec_BEBytesToUint32(pub->key_len));
+    if (SecUtils_BigNumToBuffer(x, pub->x, Sec_BEBytesToUint32(pub->key_len)) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(y, pub->y, Sec_BEBytesToUint32(pub->key_len)) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecUtils_BigNumToBuffer failed");
+        if (x != NULL)
+            BN_clear_free(x);
+
+        if (y != NULL)
+            BN_clear_free(y);
+
+        SEC_X509_FREE(x509);
+        SEC_EVPPKEY_FREE(evp_key);
+        SEC_ECC_FREE(ec_key);
+        return result;
+    }
 
     if (x != NULL)
         BN_clear_free(x);
@@ -431,14 +456,25 @@ Sec_Result Pubops_ExtractRSAPubFromPUBKEYDer(SEC_BYTE* cert, SEC_SIZE cert_len, 
         return result;
     }
 
-    Sec_Uint32ToBEBytes(RSA_size(rsa), pub->modulus_len_be);
+    int modulus_len = RSA_size(rsa);
+    if (modulus_len <= 0 || (size_t) modulus_len > sizeof(pub->n)) {
+        SEC_LOG_ERROR("Unsupported RSA modulus size: %d", modulus_len);
+        SEC_RSA_FREE(rsa);
+        return result;
+    }
+
+    Sec_Uint32ToBEBytes(modulus_len, pub->modulus_len_be);
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
-    SecUtils_BigNumToBuffer(rsa->n, pub->n, Sec_BEBytesToUint32(pub->modulus_len_be));
-    SecUtils_BigNumToBuffer(rsa->e, pub->e, 4);
+    if (SecUtils_BigNumToBuffer(rsa->n, pub->n, modulus_len) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(rsa->e, pub->e, 4) != SEC_RESULT_SUCCESS) {
 #else
-    SecUtils_BigNumToBuffer(RSA_get0_n(rsa), pub->n, Sec_BEBytesToUint32(pub->modulus_len_be));
-    SecUtils_BigNumToBuffer(RSA_get0_e(rsa), pub->e, 4);
+    if (SecUtils_BigNumToBuffer(RSA_get0_n(rsa), pub->n, modulus_len) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(RSA_get0_e(rsa), pub->e, 4) != SEC_RESULT_SUCCESS) {
 #endif
+        SEC_LOG_ERROR("SecUtils_BigNumToBuffer failed");
+        SEC_RSA_FREE(rsa);
+        return result;
+    }
 
     SEC_RSA_FREE(rsa);
     return SEC_RESULT_SUCCESS;
@@ -471,8 +507,18 @@ Sec_Result Pubops_ExtractECCPubFromPUBKEYDer(SEC_BYTE* cert, SEC_SIZE cert_len, 
     pub->type = key_type;
 
     Sec_Uint32ToBEBytes(SecKey_GetKeyLenForKeyType(key_type), pub->key_len);
-    SecUtils_BigNumToBuffer(x, pub->x, Sec_BEBytesToUint32(pub->key_len));
-    SecUtils_BigNumToBuffer(y, pub->y, Sec_BEBytesToUint32(pub->key_len));
+    if (SecUtils_BigNumToBuffer(x, pub->x, Sec_BEBytesToUint32(pub->key_len)) != SEC_RESULT_SUCCESS ||
+            SecUtils_BigNumToBuffer(y, pub->y, Sec_BEBytesToUint32(pub->key_len)) != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("SecUtils_BigNumToBuffer failed");
+        if (x != NULL)
+            BN_clear_free(x);
+
+        if (y != NULL)
+            BN_clear_free(y);
+
+        SEC_ECC_FREE(ec_key);
+        return result;
+    }
 
     if (x != NULL)
         BN_clear_free(x);
@@ -505,6 +551,11 @@ Sec_Result Pubops_VerifyWithPubRsa(RSA* rsa, Sec_SignatureAlgorithm alg, SEC_BYT
             alg == SEC_SIGNATUREALGORITHM_RSA_SHA256_PSS_DIGEST) {
         //pss padding
         SEC_BYTE decrypted[SEC_RSA_KEY_MAX_LEN];
+        if ((size_t) expected_sign_len > sizeof(decrypted)) {
+            SEC_LOG_ERROR("Unsupported RSA modulus size: %d", expected_sign_len);
+            return SEC_RESULT_FAILURE;
+        }
+
         if (RSA_public_decrypt(RSA_size(rsa), sig, decrypted, rsa, RSA_NO_PADDING) == -1) {
             SEC_LOG_ERROR("RSA_public_decrypt failed with error %s\n", ERR_error_string(ERR_get_error(), NULL));
             return SEC_RESULT_FAILURE;

@@ -479,8 +479,11 @@ Sec_Result SecKey_ExtractRSAPublicKey(Sec_KeyHandle* keyHandle, Sec_RSARawPublic
 
             sa_status status;
             status = sa_invoke(keyHandle->processorHandle, SA_KEY_GET_PUBLIC, out, &out_len, keyHandle->key.handle);
-            if (status == SA_STATUS_OK)
-                Pubops_ExtractRSAPubFromPUBKEYDer(out, out_len, public_key);
+            if (status == SA_STATUS_OK &&
+                    Pubops_ExtractRSAPubFromPUBKEYDer(out, out_len, public_key) != SEC_RESULT_SUCCESS) {
+                SEC_FREE(out);
+                return SEC_RESULT_FAILURE;
+            }
 
             SEC_FREE(out);
             CHECK_STATUS(status)
@@ -489,18 +492,28 @@ Sec_Result SecKey_ExtractRSAPublicKey(Sec_KeyHandle* keyHandle, Sec_RSARawPublic
         case SEC_KEYTYPE_RSA_1024_PUBLIC:
         case SEC_KEYTYPE_RSA_2048_PUBLIC:
         case SEC_KEYTYPE_RSA_3072_PUBLIC: {
-            Sec_Uint32ToBEBytes(RSA_size(keyHandle->key.rsa), public_key->modulus_len_be);
+            int modulus_len = RSA_size(keyHandle->key.rsa);
+            if (modulus_len <= 0 || (size_t) modulus_len > sizeof(public_key->n)) {
+                SEC_LOG_ERROR("Unsupported RSA modulus size: %d", modulus_len);
+                return SEC_RESULT_FAILURE;
+            }
+
+            Sec_Uint32ToBEBytes(modulus_len, public_key->modulus_len_be);
 
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
-            SecUtils_BigNumToBuffer(keyHandle->key.rsa->n, public_key->n,
-                    Sec_BEBytesToUint32(public_key->modulus_len_be));
-            SecUtils_BigNumToBuffer(keyHandle->key.rsa->e, public_key->e, PUBLIC_KEY_BUFFER_SIZE);
+            if (SecUtils_BigNumToBuffer(keyHandle->key.rsa->n, public_key->n, modulus_len) != SEC_RESULT_SUCCESS ||
+                    SecUtils_BigNumToBuffer(keyHandle->key.rsa->e, public_key->e, PUBLIC_KEY_BUFFER_SIZE) !=
+                            SEC_RESULT_SUCCESS) {
+                return SEC_RESULT_FAILURE;
+            }
 #else
             const BIGNUM* n = NULL;
             const BIGNUM* e = NULL;
             RSA_get0_key(keyHandle->key.rsa, &n, &e, NULL);
-            SecUtils_BigNumToBuffer(n, public_key->n, Sec_BEBytesToUint32(public_key->modulus_len_be));
-            SecUtils_BigNumToBuffer(e, public_key->e, PUBLIC_KEY_BUFFER_SIZE);
+            if (SecUtils_BigNumToBuffer(n, public_key->n, modulus_len) != SEC_RESULT_SUCCESS ||
+                    SecUtils_BigNumToBuffer(e, public_key->e, PUBLIC_KEY_BUFFER_SIZE) != SEC_RESULT_SUCCESS) {
+                return SEC_RESULT_FAILURE;
+            }
 #endif
             return SEC_RESULT_SUCCESS;
         }

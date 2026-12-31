@@ -308,3 +308,18 @@ Sec_Result testCertSignWithPkcs7(SEC_OBJECTID id_cert, TestCert cert, SEC_OBJECT
         free(message);
     return result;
 }
+
+Sec_Result testCertProvisionRejected(SEC_OBJECTID id, TestCert cert, Sec_StorageLoc loc) {
+    TestCtx ctx;
+    if (ctx.init() != SEC_RESULT_SUCCESS) {
+        SEC_LOG_ERROR("TestCtx.init failed");
+        return SEC_RESULT_FAILURE;
+    }
+
+    if (ctx.provisionCert(id, loc, cert) != nullptr) {
+        SEC_LOG_ERROR("TestCtx.provisionCert was supposed to fail but didn't");
+        return SEC_RESULT_FAILURE;
+    }
+
+    return SEC_RESULT_SUCCESS;
+}

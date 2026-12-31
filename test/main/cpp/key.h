@@ -68,4 +68,6 @@ Sec_Result testKeyDeriveConcatKDFBaseKey(Sec_KeyType typeDerived, Sec_StorageLoc
 
 Sec_Result testExportProvisionedKey(TestKey key, TestKc kc);
 
+Sec_Result testKeyRsa3072PublicNotSupported(SEC_OBJECTID id);
+
 #endif // KEY_H

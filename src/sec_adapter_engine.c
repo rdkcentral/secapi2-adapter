@@ -327,6 +327,11 @@ RSA* SecKey_ToEngineRSA(Sec_KeyHandle* keyHandle) {
         return NULL;
     }
 
+    if (Sec_BEBytesToUint32(pubKey.modulus_len_be) > sizeof(pubKey.n)) {
+        SEC_LOG_ERROR("Invalid RSA modulus size");
+        return NULL;
+    }
+
     rsa = RSA_new_method(engine);
     if (rsa == NULL) {
         SEC_LOG_ERROR("RSA_new_method failed");
@@ -357,6 +362,11 @@ RSA* SecKey_ToEngineRSAWithCert(Sec_KeyHandle* keyHandle, Sec_CertificateHandle*
 
     if (SEC_RESULT_SUCCESS != SecCertificate_ExtractRSAPublicKey(certificateHandle, &pubKey)) {
         SEC_LOG_ERROR("SecKey_ExtractRSAPublicKey failed");
+        return NULL;
+    }
+
+    if (Sec_BEBytesToUint32(pubKey.modulus_len_be) > sizeof(pubKey.n)) {
+        SEC_LOG_ERROR("Invalid RSA modulus size");
         return NULL;
     }
 
